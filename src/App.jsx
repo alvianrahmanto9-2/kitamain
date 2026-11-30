@@ -31,6 +31,7 @@ import {
   Printer,
   Image as ImageIcon,
   FileText,
+  Receipt,
 } from 'lucide-react';
 import { initializeApp, getApps } from 'firebase/app';
 import {
@@ -231,7 +232,43 @@ const INITIAL_STATE = {
       isScheduled: false,
     },
   ],
+  husbandExpenses: [
+    {
+      id: 'hexp-1',
+      monthYear: '2026-11',
+      title: 'Kopi Pagi & Sarapan Kantor',
+      category: 'Makan & Minum',
+      amount: 35000,
+      date: '2026-11-30',
+      notes: '',
+    },
+    {
+      id: 'hexp-2',
+      monthYear: '2026-11',
+      title: 'Isi Pertalite Motor',
+      category: 'Bensin & Parkir',
+      amount: 40000,
+      date: '2026-11-29',
+      notes: '',
+    },
+  ],
+  husbandIncomes: [
+    {
+      id: 'hinc-1',
+      monthYear: '2026-11',
+      title: 'Uang Saku / Jatah Bulanan',
+      amount: 1500000,
+      date: '2026-11-01',
+    },
+  ],
 };
+
+const HUSBAND_CATEGORIES = [
+  'Makan & Minum',
+  'Transportasi',
+  'Tabungan',
+  'Lainnya',
+];
 
 // ============================================================================
 // HELPER FUNCTIONS
@@ -305,12 +342,20 @@ export default function App() {
         plans: [],
         expenses: [],
         wishlists: [],
+        husbandExpenses: [],
+        husbandIncomes: [],
       };
     }
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
-        return JSON.parse(saved);
+        const parsed = JSON.parse(saved);
+        return {
+          ...INITIAL_STATE,
+          ...parsed,
+          husbandExpenses: parsed.husbandExpenses || INITIAL_STATE.husbandExpenses,
+          husbandIncomes: parsed.husbandIncomes || INITIAL_STATE.husbandIncomes,
+        };
       }
     } catch (e) {
       console.error('Gagal memuat data dari localStorage:', e);
@@ -374,6 +419,20 @@ export default function App() {
 
   // Filter Wishlist ('all' | 'affordable')
   const [wishlistFilter, setWishlistFilter] = useState('all');
+
+  // Form Cepat Pengeluaran & Pendapatan Harian Suami
+  const [husbandTxType, setHusbandTxType] = useState('expense'); // 'expense' | 'income'
+  const [husbandForm, setHusbandForm] = useState({
+    title: '',
+    amount: '',
+    category: 'Makan & Minum',
+    date: new Date().toISOString().split('T')[0],
+  });
+
+  // Modal Cetak Laporan Debet & Kredit Bulanan Suami
+  const [isHusbandPrintModalOpen, setIsHusbandPrintModalOpen] = useState(false);
+  const [isExportingHusbandImg, setIsExportingHusbandImg] = useState(false);
+  const [husbandLedgerImageUrl, setHusbandLedgerImageUrl] = useState(null);
 
   // Modal Cetak Jadwal Mingguan (PDF / Image)
   const [exportModal, setExportModal] = useState({
@@ -450,11 +509,33 @@ export default function App() {
       (err) => console.error('Error listener wishlists:', err)
     );
 
+    const unsubHusbandExpenses = onSnapshot(
+      collection(workspaceRef, 'husbandExpenses'),
+      (snapshot) => {
+        const items = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+        items.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        setAppState((prev) => ({ ...prev, husbandExpenses: items }));
+      },
+      (err) => console.error('Error listener husbandExpenses:', err)
+    );
+
+    const unsubHusbandIncomes = onSnapshot(
+      collection(workspaceRef, 'husbandIncomes'),
+      (snapshot) => {
+        const items = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+        items.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        setAppState((prev) => ({ ...prev, husbandIncomes: items }));
+      },
+      (err) => console.error('Error listener husbandIncomes:', err)
+    );
+
     return () => {
       unsubBudgets();
       unsubPlans();
       unsubExpenses();
       unsubWishlists();
+      unsubHusbandExpenses();
+      unsubHusbandIncomes();
     };
   }, [isFirebaseReady]);
 
@@ -491,6 +572,43 @@ export default function App() {
     () => appState.expenses.filter((e) => e.monthYear === currentMonth),
     [appState.expenses, currentMonth]
   );
+
+  const monthlyHusbandExpenses = useMemo(
+    () => (appState.husbandExpenses || []).filter((e) => e.monthYear === currentMonth),
+    [appState.husbandExpenses, currentMonth]
+  );
+
+  const monthlyHusbandIncomes = useMemo(
+    () => (appState.husbandIncomes || []).filter((i) => i.monthYear === currentMonth),
+    [appState.husbandIncomes, currentMonth]
+  );
+
+  const totalHusbandIncome = useMemo(
+    () => monthlyHusbandIncomes.reduce((sum, item) => sum + (Number(item.amount) || 0), 0),
+    [monthlyHusbandIncomes]
+  );
+
+  const totalHusbandExpense = useMemo(
+    () => monthlyHusbandExpenses.reduce((sum, item) => sum + (Number(item.amount) || 0), 0),
+    [monthlyHusbandExpenses]
+  );
+
+  const husbandBalance = totalHusbandIncome - totalHusbandExpense;
+
+  const husbandLedgerEntries = useMemo(() => {
+    const debits = monthlyHusbandIncomes.map((inc) => ({
+      ...inc,
+      txType: 'debit',
+    }));
+    const credits = monthlyHusbandExpenses.map((exp) => ({
+      ...exp,
+      txType: 'credit',
+    }));
+    return [...debits, ...credits].sort((a, b) => {
+      if (a.date !== b.date) return a.date.localeCompare(b.date);
+      return (a.createdAt || 0) - (b.createdAt || 0);
+    });
+  }, [monthlyHusbandIncomes, monthlyHusbandExpenses]);
 
   const totalEstimatedPlan = useMemo(
     () => monthlyPlans.reduce((sum, item) => sum + (Number(item.estimatedCost) || 0), 0),
@@ -538,8 +656,382 @@ export default function App() {
   }, [appState.wishlists, wishlistFilter, remainingSafeBudget]);
 
   // ==========================================================================
-  // HANDLERS: BUDGET & RESET DEMO
+  // HANDLERS: MENU 4 - PENGELUARAN & PENDAPATAN HARIAN SUAMI
   // ==========================================================================
+
+  const handleAddHusbandTransaction = async (e) => {
+    e.preventDefault();
+    const parsedAmount = Number(husbandForm.amount);
+    if (!husbandForm.title.trim() || isNaN(parsedAmount) || parsedAmount <= 0) return;
+
+    const isIncome = husbandTxType === 'income';
+    const basePayload = {
+      monthYear: currentMonth,
+      title: husbandForm.title.trim(),
+      amount: parsedAmount,
+      date: husbandForm.date || new Date().toISOString().split('T')[0],
+      createdAt: Date.now(),
+    };
+
+    if (isIncome) {
+      if (isFirebaseReady) {
+        try {
+          await addDoc(collection(db, 'workspaces', WORKSPACE_ID, 'husbandIncomes'), basePayload);
+          setHusbandForm((prev) => ({ ...prev, title: '', amount: '' }));
+          showToast('Pendapatan (Debet) suami dicatat!');
+        } catch (err) {
+          console.error('Gagal menyimpan pendapatan suami:', err);
+          showToast('Gagal menyimpan pendapatan.', 'warning');
+        }
+        return;
+      }
+
+      const newInc = { id: `hinc-${Date.now()}`, ...basePayload };
+      setAppState((prev) => ({
+        ...prev,
+        husbandIncomes: [newInc, ...(prev.husbandIncomes || [])],
+      }));
+      setHusbandForm((prev) => ({ ...prev, title: '', amount: '' }));
+      showToast('Pendapatan (Debet) suami dicatat!');
+      return;
+    }
+
+    const expensePayload = {
+      ...basePayload,
+      category: husbandForm.category,
+    };
+
+    if (isFirebaseReady) {
+      try {
+        await addDoc(collection(db, 'workspaces', WORKSPACE_ID, 'husbandExpenses'), expensePayload);
+        setHusbandForm((prev) => ({ ...prev, title: '', amount: '' }));
+        showToast('Pengeluaran (Kredit) suami dicatat!');
+      } catch (err) {
+        console.error('Gagal menyimpan pengeluaran harian suami:', err);
+        showToast('Gagal menyimpan pengeluaran harian.', 'warning');
+      }
+      return;
+    }
+
+    const newEntry = {
+      id: `hexp-${Date.now()}`,
+      ...expensePayload,
+    };
+
+    setAppState((prev) => ({
+      ...prev,
+      husbandExpenses: [newEntry, ...(prev.husbandExpenses || [])],
+    }));
+    setHusbandForm((prev) => ({ ...prev, title: '', amount: '' }));
+    showToast('Pengeluaran (Kredit) suami dicatat!');
+  };
+
+  const handleDeleteHusbandTransaction = (item) => {
+    const isDebit = item.txType === 'debit';
+    setConfirmDialog({
+      isOpen: true,
+      title: isDebit ? 'Hapus Catatan Pendapatan?' : 'Hapus Catatan Pengeluaran?',
+      message: `Yakin ingin menghapus "${item.title}" (${formatRupiah(item.amount)})?`,
+      confirmText: 'Hapus',
+      isDanger: true,
+      onConfirm: async () => {
+        if (isFirebaseReady) {
+          try {
+            const colName = isDebit ? 'husbandIncomes' : 'husbandExpenses';
+            await deleteDoc(doc(db, 'workspaces', WORKSPACE_ID, colName, item.id));
+            setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
+            showToast('Catatan berhasil dihapus.');
+          } catch (err) {
+            console.error('Gagal menghapus catatan suami:', err);
+            showToast('Gagal menghapus catatan.', 'warning');
+          }
+          return;
+        }
+
+        if (isDebit) {
+          setAppState((prev) => ({
+            ...prev,
+            husbandIncomes: (prev.husbandIncomes || []).filter((x) => x.id !== item.id),
+          }));
+        } else {
+          setAppState((prev) => ({
+            ...prev,
+            husbandExpenses: (prev.husbandExpenses || []).filter((x) => x.id !== item.id),
+          }));
+        }
+        setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
+        showToast('Catatan berhasil dihapus.');
+      },
+    });
+  };
+
+  const handleDownloadHusbandLedgerImage = async () => {
+    setIsExportingHusbandImg(true);
+    try {
+      const monthLabel =
+        AVAILABLE_MONTHS.find((m) => m.value === currentMonth)?.label || currentMonth;
+
+      const scale = 2;
+      const width = 840;
+      const rowHeight = 52;
+      const headerHeight = 165;
+      const tableHeaderHeight = 44;
+      const footerHeight = 115;
+      const bodyRowsCount = Math.max(1, husbandLedgerEntries.length);
+      const height = headerHeight + tableHeaderHeight + bodyRowsCount * rowHeight + footerHeight;
+
+      const canvas = document.createElement('canvas');
+      canvas.width = width * scale;
+      canvas.height = height * scale;
+      const ctx = canvas.getContext('2d');
+      ctx.scale(scale, scale);
+
+      // Background
+      ctx.fillStyle = '#f0f9ff';
+      ctx.fillRect(0, 0, width, height);
+
+      // Card
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#bae6fd';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      if (ctx.roundRect) {
+        ctx.roundRect(24, 24, width - 48, height - 48, 24);
+      } else {
+        ctx.rect(24, 24, width - 48, height - 48);
+      }
+      ctx.fill();
+      ctx.stroke();
+
+      // Header Banner
+      ctx.fillStyle = '#0284c7';
+      ctx.beginPath();
+      if (ctx.roundRect) {
+        ctx.roundRect(24, 24, width - 48, 108, [24, 24, 0, 0]);
+      } else {
+        ctx.rect(24, 24, width - 48, 108);
+      }
+      ctx.fill();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 23px sans-serif';
+      ctx.fillText('Laporan Debet & Kredit Harian Suami', 52, 68);
+
+      ctx.fillStyle = '#e0f2fe';
+      ctx.font = '14px sans-serif';
+      ctx.fillText(`Periode: ${monthLabel} • KitaMain Personal Ledger`, 52, 96);
+
+      // Table Header
+      const tableTop = 152;
+      const colX = {
+        date: 48,
+        desc: 165,
+        debit: 470,
+        credit: 635,
+      };
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(40, tableTop, width - 80, tableHeaderHeight);
+
+      ctx.fillStyle = '#475569';
+      ctx.font = 'bold 11px sans-serif';
+      ctx.fillText('TANGGAL', colX.date, tableTop + 27);
+      ctx.fillText('KETERANGAN / KATEGORI', colX.desc, tableTop + 27);
+      ctx.fillText('DEBET (MASUK)', colX.debit, tableTop + 27);
+      ctx.fillText('KREDIT (KELUAR)', colX.credit, tableTop + 27);
+
+      if (husbandLedgerEntries.length === 0) {
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = 'italic 13px sans-serif';
+        ctx.fillText(
+          `Belum ada catatan debet / kredit pada ${monthLabel}.`,
+          48,
+          tableTop + tableHeaderHeight + 34
+        );
+      } else {
+        husbandLedgerEntries.forEach((entry, idx) => {
+          const y = tableTop + tableHeaderHeight + idx * rowHeight;
+
+          ctx.strokeStyle = '#f1f5f9';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(40, y + rowHeight);
+          ctx.lineTo(width - 40, y + rowHeight);
+          ctx.stroke();
+
+          ctx.fillStyle = '#475569';
+          ctx.font = '600 12px sans-serif';
+          ctx.fillText(formatDateShort(entry.date), colX.date, y + 31);
+
+          ctx.fillStyle = '#0f172a';
+          ctx.font = 'bold 13px sans-serif';
+          const titleStr =
+            entry.title.length > 32 ? entry.title.slice(0, 31) + '…' : entry.title;
+          ctx.fillText(titleStr, colX.desc, y + 25);
+
+          ctx.fillStyle = entry.txType === 'debit' ? '#059669' : '#0284c7';
+          ctx.font = '600 10px sans-serif';
+          ctx.fillText(
+            entry.txType === 'debit' ? 'Pendapatan' : entry.category || 'Pengeluaran',
+            colX.desc,
+            y + 41
+          );
+
+          if (entry.txType === 'debit') {
+            ctx.fillStyle = '#059669';
+            ctx.font = 'bold 12px sans-serif';
+            ctx.fillText(formatRupiah(entry.amount), colX.debit, y + 31);
+            ctx.fillStyle = '#94a3b8';
+            ctx.fillText('-', colX.credit, y + 31);
+          } else {
+            ctx.fillStyle = '#94a3b8';
+            ctx.fillText('-', colX.debit, y + 31);
+            ctx.fillStyle = '#e11d48';
+            ctx.font = 'bold 12px sans-serif';
+            ctx.fillText(formatRupiah(entry.amount), colX.credit, y + 31);
+          }
+        });
+      }
+
+      // Summary Footer
+      const footerTop = height - 98;
+      ctx.fillStyle = '#f0f9ff';
+      ctx.beginPath();
+      if (ctx.roundRect) {
+        ctx.roundRect(40, footerTop, width - 80, 62, 14);
+      } else {
+        ctx.rect(40, footerTop, width - 80, 62);
+      }
+      ctx.fill();
+
+      ctx.fillStyle = '#0369a1';
+      ctx.font = 'bold 12px sans-serif';
+      ctx.fillText(`Total Debet: ${formatRupiah(totalHusbandIncome)}`, 56, footerTop + 24);
+      ctx.fillStyle = '#be123c';
+      ctx.fillText(`Total Kredit: ${formatRupiah(totalHusbandExpense)}`, 56, footerTop + 46);
+
+      ctx.fillStyle = '#0f172a';
+      ctx.font = 'bold 14px sans-serif';
+      ctx.fillText(
+        `Sisa Saldo: ${formatRupiah(husbandBalance)}`,
+        colX.debit + 20,
+        footerTop + 36
+      );
+
+      const fileName = `Debet-Kredit-Suami-${currentMonth}.png`;
+      const dataUrl = canvas.toDataURL('image/png');
+      setHusbandLedgerImageUrl(dataUrl);
+
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+      if (blob && navigator.canShare && navigator.share) {
+        const file = new File([blob], fileName, { type: 'image/png' });
+        if (navigator.canShare({ files: [file] })) {
+          try {
+            await navigator.share({
+              files: [file],
+              title: `Laporan Debet Kredit Suami - ${monthLabel}`,
+            });
+            showToast('Laporan Debet & Kredit siap disimpan!');
+            return;
+          } catch (shareErr) {
+            if (shareErr?.name === 'AbortError') return;
+          }
+        }
+      }
+
+      const isIOS =
+        /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+      if (!isIOS) {
+        const link = document.createElement('a');
+        link.download = fileName;
+        link.href = dataUrl;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        showToast('Gambar laporan berhasil diunduh!');
+      } else {
+        showToast('Tekan & tahan gambar di bawah lalu pilih "Simpan ke Foto".');
+      }
+    } catch (err) {
+      console.error('Gagal export laporan suami:', err);
+      showToast('Gagal membuat gambar laporan.', 'warning');
+    } finally {
+      setIsExportingHusbandImg(false);
+    }
+  };
+
+  // ==========================================================================
+  // HANDLERS: BUDGET, RENCANA RUTIN, PENGELUARAN RIIL, WISHLIST & RESET DEMO
+  // ==========================================================================
+
+  const handleResetDemoData = () => {
+    setConfirmDialog({
+      isOpen: true,
+      title: 'Reset Data ke Contoh Awal?',
+      message:
+        'Tindakan ini akan mengisi ulang data contoh bawaan. Lanjutkan hanya jika ingin mengulang simulasi.',
+      confirmText: 'Ya, Isi Contoh',
+      isDanger: true,
+      onConfirm: async () => {
+        if (isFirebaseReady) {
+          try {
+            const batch = writeBatch(db);
+            const workspaceRef = doc(db, 'workspaces', WORKSPACE_ID);
+
+            Object.entries(INITIAL_STATE.budgets).forEach(([monthKey, limitAmount]) => {
+              batch.set(doc(workspaceRef, 'budgets', monthKey), { limitAmount });
+            });
+
+            INITIAL_STATE.plans.forEach((p) => {
+              const { id, ...rest } = p;
+              batch.set(doc(workspaceRef, 'plans', id), { ...rest, createdAt: Date.now() });
+            });
+
+            INITIAL_STATE.expenses.forEach((e) => {
+              const { id, ...rest } = e;
+              batch.set(doc(workspaceRef, 'expenses', id), { ...rest, createdAt: Date.now() });
+            });
+
+            INITIAL_STATE.wishlists.forEach((w) => {
+              const { id, ...rest } = w;
+              batch.set(doc(workspaceRef, 'wishlists', id), { ...rest, createdAt: Date.now() });
+            });
+
+            (INITIAL_STATE.husbandExpenses || []).forEach((he) => {
+              const { id, ...rest } = he;
+              batch.set(doc(workspaceRef, 'husbandExpenses', id), {
+                ...rest,
+                createdAt: Date.now(),
+              });
+            });
+
+            (INITIAL_STATE.husbandIncomes || []).forEach((hi) => {
+              const { id, ...rest } = hi;
+              batch.set(doc(workspaceRef, 'husbandIncomes', id), {
+                ...rest,
+                createdAt: Date.now(),
+              });
+            });
+
+            await batch.commit();
+            setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
+            showToast('Data contoh berhasil disinkronkan ke Firebase!');
+          } catch (err) {
+            console.error('Gagal reset data Firebase:', err);
+            showToast('Gagal mereset data Firebase.', 'warning');
+          }
+          return;
+        }
+
+        localStorage.removeItem(STORAGE_KEY);
+        setAppState(INITIAL_STATE);
+        setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
+        showToast('Data lokal berhasil direset ke contoh awal!');
+      },
+    });
+  };
 
   const handleOpenBudgetModal = () => {
     setBudgetInput(String(monthlyBudget));
@@ -553,17 +1045,14 @@ export default function App() {
 
     if (isFirebaseReady) {
       try {
-        const budgetDocRef = doc(db, 'workspaces', WORKSPACE_ID, 'budgets', currentMonth);
-        await setDoc(
-          budgetDocRef,
-          { monthYear: currentMonth, limitAmount: parsed, updatedAt: Date.now() },
-          { merge: true }
-        );
+        await setDoc(doc(db, 'workspaces', WORKSPACE_ID, 'budgets', currentMonth), {
+          limitAmount: parsed,
+        });
         setIsBudgetModalOpen(false);
-        showToast('Batas budget bulanan tersimpan ke cloud!');
+        showToast('Anggaran bulanan diperbarui!');
       } catch (err) {
-        console.error('Gagal menyimpan budget:', err);
-        showToast('Gagal menyimpan budget ke Firestore.', 'warning');
+        console.error('Gagal menyimpan anggaran:', err);
+        showToast('Gagal menyimpan anggaran.', 'warning');
       }
       return;
     }
@@ -576,70 +1065,9 @@ export default function App() {
       },
     }));
     setIsBudgetModalOpen(false);
-    showToast('Batas budget bulanan diperbarui!');
+    showToast('Anggaran bulanan diperbarui!');
   };
 
-  const handleResetDemoData = () => {
-    setConfirmDialog({
-      isOpen: true,
-      title: isFirebaseReady ? 'Isi Contoh Data Awal?' : 'Reset Data Demo?',
-      message: isFirebaseReady
-        ? 'Menambahkan contoh rencana, pengeluaran, dan wishlist awal ke workspace Firebase ini?'
-        : 'Semua perubahan Anda akan dikembalikan ke data contoh awal (November 2026).',
-      confirmText: isFirebaseReady ? 'Ya, Isi Contoh' : 'Ya, Reset Data',
-      isDanger: !isFirebaseReady,
-      onConfirm: async () => {
-        if (isFirebaseReady) {
-          try {
-            const batch = writeBatch(db);
-            Object.entries(INITIAL_STATE.budgets).forEach(([monthKey, limit]) => {
-              batch.set(doc(db, 'workspaces', WORKSPACE_ID, 'budgets', monthKey), {
-                monthYear: monthKey,
-                limitAmount: limit,
-              });
-            });
-            INITIAL_STATE.plans.forEach((p) => {
-              const { id, ...rest } = p;
-              batch.set(doc(db, 'workspaces', WORKSPACE_ID, 'plans', id), {
-                ...rest,
-                createdAt: Date.now(),
-              });
-            });
-            INITIAL_STATE.expenses.forEach((exp) => {
-              const { id, ...rest } = exp;
-              batch.set(doc(db, 'workspaces', WORKSPACE_ID, 'expenses', id), {
-                ...rest,
-                createdAt: Date.now(),
-              });
-            });
-            INITIAL_STATE.wishlists.forEach((w) => {
-              const { id, ...rest } = w;
-              batch.set(doc(db, 'workspaces', WORKSPACE_ID, 'wishlists', id), {
-                ...rest,
-                createdAt: Date.now(),
-              });
-            });
-            await batch.commit();
-            setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
-            showToast('Contoh data awal berhasil dikirim ke Firestore!');
-          } catch (err) {
-            console.error('Gagal seed data Firestore:', err);
-            showToast('Gagal mengisi contoh data ke Firestore.', 'warning');
-          }
-          return;
-        }
-
-        localStorage.removeItem(STORAGE_KEY);
-        setAppState(INITIAL_STATE);
-        setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
-        showToast('Data demo berhasil dikembalikan ke awal.');
-      },
-    });
-  };
-
-  // ==========================================================================
-  // HANDLERS: MENU 1 - RENCANA RUTIN (PER MINGGU + JAM)
-  // ==========================================================================
   const openAddPlanModal = (defaultWeek = 1) => {
     setNewPlanForm({
       weekNumber: defaultWeek,
@@ -675,53 +1103,32 @@ export default function App() {
     if (isFirebaseReady) {
       try {
         await addDoc(collection(db, 'workspaces', WORKSPACE_ID, 'plans'), planPayload);
-        setNewPlanForm({
-          weekNumber: 1,
-          title: '',
-          category: 'Wisata',
-          estimatedCost: '',
-          plannedDate: '',
-          plannedTime: '',
-          notes: '',
-        });
         setIsPlanModalOpen(false);
         showToast(`Rencana ditambahkan ke Minggu ${selectedWeek}!`);
       } catch (err) {
         console.error('Gagal menambah rencana:', err);
-        showToast('Gagal menyimpan rencana ke Firestore.', 'warning');
+        showToast('Gagal menambah rencana.', 'warning');
       }
       return;
     }
 
-    const createdPlan = {
-      id: `plan-${Date.now()}`,
-      ...planPayload,
-    };
-
+    const newPlan = { id: `plan-${Date.now()}`, ...planPayload };
     setAppState((prev) => ({
       ...prev,
-      plans: [createdPlan, ...prev.plans],
+      plans: [newPlan, ...prev.plans],
     }));
-
-    setNewPlanForm({
-      weekNumber: 1,
-      title: '',
-      category: 'Wisata',
-      estimatedCost: '',
-      plannedDate: '',
-      plannedTime: '',
-      notes: '',
-    });
     setIsPlanModalOpen(false);
     showToast(`Rencana ditambahkan ke Minggu ${selectedWeek}!`);
   };
 
   const handleCopyFromPreviousMonth = async () => {
-    const prevMonth = getPreviousMonthKey(currentMonth);
-    const prevPlans = appState.plans.filter((p) => p.monthYear === prevMonth && !p.isSpontaneous);
+    const prevMonthKey = getPreviousMonthKey(currentMonth);
+    const prevPlans = appState.plans.filter(
+      (p) => p.monthYear === prevMonthKey && !p.isSpontaneous
+    );
 
     if (prevPlans.length === 0) {
-      showToast('Tidak ada rencana di bulan sebelumnya untuk disalin.', 'warning');
+      showToast('Tidak ada rencana rutin di bulan sebelumnya untuk disalin.', 'warning');
       return;
     }
 
@@ -729,7 +1136,7 @@ export default function App() {
       try {
         const batch = writeBatch(db);
         const plansCol = collection(db, 'workspaces', WORKSPACE_ID, 'plans');
-        prevPlans.forEach((p) => {
+        prevPlans.forEach((p, idx) => {
           const newDocRef = doc(plansCol);
           batch.set(newDocRef, {
             monthYear: currentMonth,
@@ -742,51 +1149,45 @@ export default function App() {
             status: 'planned',
             notes: p.notes || '',
             isSpontaneous: false,
-            createdAt: Date.now(),
+            createdAt: Date.now() + idx,
           });
         });
         await batch.commit();
-        showToast(`${prevPlans.length} rencana rutin disalin sesuai minggu masing-masing!`);
+        showToast(`${prevPlans.length} rencana rutin disalin ke bulan ini!`);
       } catch (err) {
-        console.error('Gagal menyalin bulan lalu:', err);
-        showToast('Gagal menyalin rencana bulan lalu.', 'warning');
+        console.error('Gagal menyalin rencana bulan lalu:', err);
+        showToast('Gagal menyalin rencana.', 'warning');
       }
       return;
     }
 
-    const copiedPlans = prevPlans.map((p, idx) => ({
+    const copied = prevPlans.map((p, idx) => ({
       ...p,
       id: `plan-copy-${Date.now()}-${idx}`,
       monthYear: currentMonth,
-      weekNumber: p.weekNumber || 1,
       plannedDate: '',
       status: 'planned',
+      createdAt: Date.now() + idx,
     }));
 
     setAppState((prev) => ({
       ...prev,
-      plans: [...copiedPlans, ...prev.plans],
+      plans: [...copied, ...prev.plans],
     }));
-    showToast(`${copiedPlans.length} rencana rutin disalin sesuai minggu masing-masing!`);
+    showToast(`${copied.length} rencana rutin disalin ke bulan ini!`);
   };
 
   const handleDeletePlan = (plan) => {
     setConfirmDialog({
       isOpen: true,
-      title: 'Hapus Rencana Ini?',
-      message: `Yakin ingin menghapus "${plan.title}"? Jika sudah tercatat di Pengeluaran Riil, data pengeluarannya juga akan ikut terhapus.`,
-      confirmText: 'Hapus Rencana',
+      title: 'Hapus Rencana Main?',
+      message: `Yakin ingin menghapus "${plan.title}" dari daftar rencana?`,
+      confirmText: 'Hapus',
       isDanger: true,
       onConfirm: async () => {
         if (isFirebaseReady) {
           try {
-            const batch = writeBatch(db);
-            batch.delete(doc(db, 'workspaces', WORKSPACE_ID, 'plans', plan.id));
-            const linkedExpenses = appState.expenses.filter((e) => e.planId === plan.id);
-            linkedExpenses.forEach((exp) => {
-              batch.delete(doc(db, 'workspaces', WORKSPACE_ID, 'expenses', exp.id));
-            });
-            await batch.commit();
+            await deleteDoc(doc(db, 'workspaces', WORKSPACE_ID, 'plans', plan.id));
             setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
             showToast('Rencana berhasil dihapus.');
           } catch (err) {
@@ -799,7 +1200,6 @@ export default function App() {
         setAppState((prev) => ({
           ...prev,
           plans: prev.plans.filter((p) => p.id !== plan.id),
-          expenses: prev.expenses.filter((e) => e.planId !== plan.id),
         }));
         setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
         showToast('Rencana berhasil dihapus.');
@@ -807,9 +1207,6 @@ export default function App() {
     });
   };
 
-  // ==========================================================================
-  // HANDLERS: LINKING RENCANA -> PENGELUARAN RIIL (MENU 2)
-  // ==========================================================================
   const openRealizeFromPlan = (plan) => {
     setRealizeModal({
       isOpen: true,
@@ -827,43 +1224,45 @@ export default function App() {
   };
 
   const openSpontaneousExpenseModal = () => {
-    const todayStr = new Date().toISOString().split('T')[0];
+    const today = new Date().toISOString().split('T')[0];
     setRealizeModal({
       isOpen: true,
       isSpontaneous: true,
       planId: null,
-      weekNumber: getWeekFromDateString(todayStr),
+      weekNumber: getWeekFromDateString(today),
       title: '',
-      category: 'Kuliner',
+      category: 'Wisata',
       estimatedCost: 0,
       actualCost: '',
-      actualDate: todayStr,
+      actualDate: today,
       paidBy: 'Rekening Bersama',
       notes: '',
     });
   };
 
-  const handleSubmitExpense = async (e) => {
+  const handleSaveExpense = async (e) => {
     e.preventDefault();
-    const actualAmount = Number(realizeModal.actualCost);
-    if (isNaN(actualAmount) || actualAmount < 0) return;
+    const parsedActual = Number(realizeModal.actualCost);
+    if (!realizeModal.title.trim() || isNaN(parsedActual) || parsedActual < 0) return;
 
-    if (realizeModal.isSpontaneous) {
-      if (!realizeModal.title.trim()) return;
-      const targetWeek = Number(realizeModal.weekNumber) || getWeekFromDateString(realizeModal.actualDate);
+    const weekNum =
+      Number(realizeModal.weekNumber) || getWeekFromDateString(realizeModal.actualDate);
 
-      if (isFirebaseReady) {
-        try {
-          const batch = writeBatch(db);
-          const shadowPlanRef = doc(collection(db, 'workspaces', WORKSPACE_ID, 'plans'));
-          const expenseRef = doc(collection(db, 'workspaces', WORKSPACE_ID, 'expenses'));
+    if (isFirebaseReady) {
+      try {
+        const batch = writeBatch(db);
+        const workspaceRef = doc(db, 'workspaces', WORKSPACE_ID);
+        let linkedPlanId = realizeModal.planId;
 
-          batch.set(shadowPlanRef, {
+        if (realizeModal.isSpontaneous) {
+          const newPlanRef = doc(collection(workspaceRef, 'plans'));
+          linkedPlanId = newPlanRef.id;
+          batch.set(newPlanRef, {
             monthYear: currentMonth,
-            weekNumber: targetWeek,
+            weekNumber: weekNum,
             title: realizeModal.title.trim(),
             category: realizeModal.category,
-            estimatedCost: actualAmount,
+            estimatedCost: parsedActual,
             plannedDate: realizeModal.actualDate,
             plannedTime: '',
             status: 'completed',
@@ -871,159 +1270,115 @@ export default function App() {
             isSpontaneous: true,
             createdAt: Date.now(),
           });
-
-          batch.set(expenseRef, {
-            planId: shadowPlanRef.id,
-            monthYear: currentMonth,
-            weekNumber: targetWeek,
-            title: realizeModal.title.trim(),
-            category: realizeModal.category,
-            estimatedCost: actualAmount,
-            actualCost: actualAmount,
-            actualDate: realizeModal.actualDate,
-            paidBy: realizeModal.paidBy,
-            notes: realizeModal.notes.trim(),
-            isSpontaneous: true,
-            createdAt: Date.now(),
+        } else if (linkedPlanId) {
+          batch.update(doc(workspaceRef, 'plans', linkedPlanId), {
+            status: 'completed',
           });
-
-          await batch.commit();
-          showToast(`Pengeluaran dadakan dicatat (Minggu ${targetWeek})!`);
-          setRealizeModal((prev) => ({ ...prev, isOpen: false }));
-          setActiveTab('expenses');
-        } catch (err) {
-          console.error('Gagal menyimpan pengeluaran dadakan:', err);
-          showToast('Gagal menyimpan pengeluaran dadakan.', 'warning');
         }
-        return;
+
+        const newExpRef = doc(collection(workspaceRef, 'expenses'));
+        batch.set(newExpRef, {
+          planId: linkedPlanId || null,
+          monthYear: currentMonth,
+          weekNumber: weekNum,
+          title: realizeModal.title.trim(),
+          category: realizeModal.category,
+          estimatedCost: Number(realizeModal.estimatedCost) || 0,
+          actualCost: parsedActual,
+          actualDate: realizeModal.actualDate,
+          paidBy: realizeModal.paidBy,
+          notes: realizeModal.notes.trim(),
+          isSpontaneous: Boolean(realizeModal.isSpontaneous),
+          createdAt: Date.now(),
+        });
+
+        await batch.commit();
+        setRealizeModal((prev) => ({ ...prev, isOpen: false }));
+        setActiveTab('expenses');
+        showToast('Pengeluaran riil berhasil dicatat!');
+      } catch (err) {
+        console.error('Gagal menyimpan pengeluaran riil:', err);
+        showToast('Gagal mencatat pengeluaran riil.', 'warning');
       }
-
-      const generatedPlanId = `plan-spontan-${Date.now()}`;
-      const shadowPlan = {
-        id: generatedPlanId,
-        monthYear: currentMonth,
-        weekNumber: targetWeek,
-        title: realizeModal.title.trim(),
-        category: realizeModal.category,
-        estimatedCost: actualAmount,
-        plannedDate: realizeModal.actualDate,
-        plannedTime: '',
-        status: 'completed',
-        notes: realizeModal.notes.trim(),
-        isSpontaneous: true,
-      };
-
-      const newExpense = {
-        id: `exp-${Date.now()}`,
-        planId: generatedPlanId,
-        monthYear: currentMonth,
-        weekNumber: targetWeek,
-        title: realizeModal.title.trim(),
-        category: realizeModal.category,
-        estimatedCost: actualAmount,
-        actualCost: actualAmount,
-        actualDate: realizeModal.actualDate,
-        paidBy: realizeModal.paidBy,
-        notes: realizeModal.notes.trim(),
-        isSpontaneous: true,
-      };
-
-      setAppState((prev) => ({
-        ...prev,
-        plans: [shadowPlan, ...prev.plans],
-        expenses: [newExpense, ...prev.expenses],
-      }));
-
-      showToast(`Pengeluaran dadakan dicatat (Minggu ${targetWeek})!`);
-    } else {
-      if (isFirebaseReady) {
-        try {
-          const batch = writeBatch(db);
-          const planRef = doc(db, 'workspaces', WORKSPACE_ID, 'plans', realizeModal.planId);
-          const expenseRef = doc(collection(db, 'workspaces', WORKSPACE_ID, 'expenses'));
-
-          batch.update(planRef, { status: 'completed' });
-          batch.set(expenseRef, {
-            planId: realizeModal.planId,
-            monthYear: currentMonth,
-            weekNumber: realizeModal.weekNumber || 1,
-            title: realizeModal.title,
-            category: realizeModal.category,
-            estimatedCost: Number(realizeModal.estimatedCost) || 0,
-            actualCost: actualAmount,
-            actualDate: realizeModal.actualDate,
-            paidBy: realizeModal.paidBy,
-            notes: realizeModal.notes.trim(),
-            isSpontaneous: false,
-            createdAt: Date.now(),
-          });
-
-          await batch.commit();
-          showToast('Rencana terlaksana & masuk ke Pengeluaran Riil!');
-          setRealizeModal((prev) => ({ ...prev, isOpen: false }));
-          setActiveTab('expenses');
-        } catch (err) {
-          console.error('Gagal merealisasikan rencana:', err);
-          showToast('Gagal menyimpan realisasi pengeluaran.', 'warning');
-        }
-        return;
-      }
-
-      const newExpense = {
-        id: `exp-${Date.now()}`,
-        planId: realizeModal.planId,
-        monthYear: currentMonth,
-        weekNumber: realizeModal.weekNumber || 1,
-        title: realizeModal.title,
-        category: realizeModal.category,
-        estimatedCost: Number(realizeModal.estimatedCost) || 0,
-        actualCost: actualAmount,
-        actualDate: realizeModal.actualDate,
-        paidBy: realizeModal.paidBy,
-        notes: realizeModal.notes.trim(),
-        isSpontaneous: false,
-      };
-
-      setAppState((prev) => ({
-        ...prev,
-        plans: prev.plans.map((p) =>
-          p.id === realizeModal.planId ? { ...p, status: 'completed' } : p
-        ),
-        expenses: [newExpense, ...prev.expenses],
-      }));
-
-      showToast('Rencana terlaksana & masuk ke Pengeluaran Riil!');
+      return;
     }
 
+    let linkedPlanId = realizeModal.planId;
+    let updatedPlans = [...appState.plans];
+
+    if (realizeModal.isSpontaneous) {
+      linkedPlanId = `plan-spont-${Date.now()}`;
+      updatedPlans = [
+        {
+          id: linkedPlanId,
+          monthYear: currentMonth,
+          weekNumber: weekNum,
+          title: realizeModal.title.trim(),
+          category: realizeModal.category,
+          estimatedCost: parsedActual,
+          plannedDate: realizeModal.actualDate,
+          plannedTime: '',
+          status: 'completed',
+          notes: realizeModal.notes.trim(),
+          isSpontaneous: true,
+          createdAt: Date.now(),
+        },
+        ...updatedPlans,
+      ];
+    } else if (linkedPlanId) {
+      updatedPlans = updatedPlans.map((p) =>
+        p.id === linkedPlanId ? { ...p, status: 'completed' } : p
+      );
+    }
+
+    const newExpense = {
+      id: `exp-${Date.now()}`,
+      planId: linkedPlanId || null,
+      monthYear: currentMonth,
+      weekNumber: weekNum,
+      title: realizeModal.title.trim(),
+      category: realizeModal.category,
+      estimatedCost: Number(realizeModal.estimatedCost) || 0,
+      actualCost: parsedActual,
+      actualDate: realizeModal.actualDate,
+      paidBy: realizeModal.paidBy,
+      notes: realizeModal.notes.trim(),
+      isSpontaneous: Boolean(realizeModal.isSpontaneous),
+      createdAt: Date.now(),
+    };
+
+    setAppState((prev) => ({
+      ...prev,
+      plans: updatedPlans,
+      expenses: [newExpense, ...prev.expenses],
+    }));
     setRealizeModal((prev) => ({ ...prev, isOpen: false }));
     setActiveTab('expenses');
+    showToast('Pengeluaran riil berhasil dicatat!');
   };
 
-  const handleDeleteExpense = (expense) => {
+  const handleDeleteExpense = (exp) => {
     setConfirmDialog({
       isOpen: true,
-      title: 'Hapus Catatan Pengeluaran?',
-      message: expense.isSpontaneous
-        ? `Yakin ingin menghapus pengeluaran spontan "${expense.title}"?`
-        : `Yakin ingin menghapus pengeluaran "${expense.title}"? Status di Rencana Rutin akan dikembalikan menjadi "Terjadwal".`,
-      confirmText: 'Hapus Pengeluaran',
+      title: 'Hapus Pengeluaran Riil?',
+      message: `Hapus transaksi "${exp.title}" sebesar ${formatRupiah(exp.actualCost)}?`,
+      confirmText: 'Hapus',
       isDanger: true,
       onConfirm: async () => {
         if (isFirebaseReady) {
           try {
             const batch = writeBatch(db);
-            batch.delete(doc(db, 'workspaces', WORKSPACE_ID, 'expenses', expense.id));
-            if (expense.planId) {
-              const planRef = doc(db, 'workspaces', WORKSPACE_ID, 'plans', expense.planId);
-              if (expense.isSpontaneous) {
-                batch.delete(planRef);
-              } else {
-                batch.update(planRef, { status: 'planned' });
-              }
+            const workspaceRef = doc(db, 'workspaces', WORKSPACE_ID);
+            batch.delete(doc(workspaceRef, 'expenses', exp.id));
+
+            if (exp.planId && !exp.isSpontaneous) {
+              batch.update(doc(workspaceRef, 'plans', exp.planId), {
+                status: 'planned',
+              });
             }
             await batch.commit();
             setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
-            showToast('Pengeluaran dihapus & status rencana diperbarui.');
+            showToast('Pengeluaran dihapus & rencana dikembalikan ke Terjadwal.');
           } catch (err) {
             console.error('Gagal menghapus pengeluaran:', err);
             showToast('Gagal menghapus pengeluaran.', 'warning');
@@ -1033,22 +1388,17 @@ export default function App() {
 
         setAppState((prev) => ({
           ...prev,
-          expenses: prev.expenses.filter((e) => e.id !== expense.id),
-          plans: expense.isSpontaneous
-            ? prev.plans.filter((p) => p.id !== expense.planId)
-            : prev.plans.map((p) =>
-                p.id === expense.planId ? { ...p, status: 'planned' } : p
-              ),
+          expenses: prev.expenses.filter((e) => e.id !== exp.id),
+          plans:
+            exp.planId && !exp.isSpontaneous
+              ? prev.plans.map((p) => (p.id === exp.planId ? { ...p, status: 'planned' } : p))
+              : prev.plans,
         }));
         setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
-        showToast('Pengeluaran dihapus & status rencana diperbarui.');
+        showToast('Pengeluaran berhasil dihapus.');
       },
     });
   };
-
-  // ==========================================================================
-  // HANDLERS: MENU 3 - WISHLIST & PROMOSI KE RENCANA
-  // ==========================================================================
 
   const handleAddWishlist = async (e) => {
     e.preventDefault();
@@ -1077,24 +1427,19 @@ export default function App() {
           notes: '',
         });
         setIsWishlistModalOpen(false);
-        showToast('Ide baru ditambahkan ke Wishlist!');
+        showToast('Ide baru tersimpan di Wishlist!');
       } catch (err) {
         console.error('Gagal menambah wishlist:', err);
-        showToast('Gagal menyimpan wishlist.', 'warning');
+        showToast('Gagal menambah wishlist.', 'warning');
       }
       return;
     }
 
-    const newItem = {
-      id: `wish-${Date.now()}`,
-      ...wishPayload,
-    };
-
+    const newWish = { id: `wish-${Date.now()}`, ...wishPayload };
     setAppState((prev) => ({
       ...prev,
-      wishlists: [newItem, ...prev.wishlists],
+      wishlists: [newWish, ...prev.wishlists],
     }));
-
     setNewWishlistForm({
       title: '',
       category: 'Wisata',
@@ -1104,26 +1449,18 @@ export default function App() {
       notes: '',
     });
     setIsWishlistModalOpen(false);
-    showToast('Ide baru ditambahkan ke Wishlist!');
-  };
-
-  const openPromoteWishlistModal = (wish) => {
-    setPromoteModal({
-      isOpen: true,
-      wish,
-      weekNumber: 1,
-    });
+    showToast('Ide baru tersimpan di Wishlist!');
   };
 
   const handleConfirmPromoteWishlist = async (e) => {
     e.preventDefault();
-    const { wish, weekNumber } = promoteModal;
-    if (!wish) return;
+    if (!promoteModal.wish) return;
 
-    const targetWeek = Number(weekNumber) || 1;
+    const wish = promoteModal.wish;
+    const selectedWeek = Number(promoteModal.weekNumber) || 1;
     const planPayload = {
       monthYear: currentMonth,
-      weekNumber: targetWeek,
+      weekNumber: selectedWeek,
       title: wish.title,
       category: wish.category,
       estimatedCost: Number(wish.estimatedCost) || 0,
@@ -1132,64 +1469,48 @@ export default function App() {
       status: 'planned',
       notes: wish.notes || '',
       isSpontaneous: false,
-      fromWishlistId: wish.id,
       createdAt: Date.now(),
     };
 
     if (isFirebaseReady) {
       try {
-        const batch = writeBatch(db);
-        const newPlanRef = doc(collection(db, 'workspaces', WORKSPACE_ID, 'plans'));
-        const wishRef = doc(db, 'workspaces', WORKSPACE_ID, 'wishlists', wish.id);
-
-        batch.set(newPlanRef, planPayload);
-        batch.update(wishRef, { isScheduled: true });
-
-        await batch.commit();
+        await addDoc(collection(db, 'workspaces', WORKSPACE_ID, 'plans'), planPayload);
         setPromoteModal({ isOpen: false, wish: null, weekNumber: 1 });
-        showToast(`"${wish.title}" masuk ke Minggu ${targetWeek}!`);
         setActiveTab('plans');
+        showToast(`"${wish.title}" masuk ke Rencana Minggu ${selectedWeek}!`);
       } catch (err) {
         console.error('Gagal menjadwalkan wishlist:', err);
-        showToast('Gagal memindahkan wishlist ke rencana.', 'warning');
+        showToast('Gagal menjadwalkan wishlist.', 'warning');
       }
       return;
     }
 
-    const promotedPlan = {
-      id: `plan-from-wish-${Date.now()}`,
-      ...planPayload,
-    };
-
+    const newPlan = { id: `plan-wish-${Date.now()}`, ...planPayload };
     setAppState((prev) => ({
       ...prev,
-      plans: [promotedPlan, ...prev.plans],
-      wishlists: prev.wishlists.map((w) =>
-        w.id === wish.id ? { ...w, isScheduled: true } : w
-      ),
+      plans: [newPlan, ...prev.plans],
     }));
-
     setPromoteModal({ isOpen: false, wish: null, weekNumber: 1 });
-    showToast(`"${wish.title}" masuk ke Minggu ${targetWeek}!`);
     setActiveTab('plans');
+    showToast(`"${wish.title}" masuk ke Rencana Minggu ${selectedWeek}!`);
   };
 
   const handleDeleteWishlist = (wish) => {
     setConfirmDialog({
       isOpen: true,
       title: 'Hapus Ide Wishlist?',
-      message: `Yakin ingin menghapus "${wish.title}" dari daftar keinginan?`,
-      confirmText: 'Hapus Wishlist',
+      message: `Yakin ingin menghapus "${wish.title}" dari daftar impian?`,
+      confirmText: 'Hapus',
       isDanger: true,
       onConfirm: async () => {
         if (isFirebaseReady) {
           try {
             await deleteDoc(doc(db, 'workspaces', WORKSPACE_ID, 'wishlists', wish.id));
             setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
-            showToast('Item wishlist dihapus.');
+            showToast('Ide wishlist dihapus.');
           } catch (err) {
             console.error('Gagal menghapus wishlist:', err);
-            showToast('Gagal menghapus item wishlist.', 'warning');
+            showToast('Gagal menghapus wishlist.', 'warning');
           }
           return;
         }
@@ -1199,9 +1520,96 @@ export default function App() {
           wishlists: prev.wishlists.filter((w) => w.id !== wish.id),
         }));
         setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
-        showToast('Item wishlist dihapus.');
+        showToast('Ide wishlist dihapus.');
       },
     });
+  };
+
+  const handlePrintHusbandLedgerPDF = () => {
+    const isStandalone =
+      window.navigator.standalone === true ||
+      window.matchMedia('(display-mode: standalone)').matches;
+
+    if (isStandalone) {
+      window.print();
+      return;
+    }
+
+    const monthLabel =
+      AVAILABLE_MONTHS.find((m) => m.value === currentMonth)?.label || currentMonth;
+
+    const rowsHtml =
+      husbandLedgerEntries.length === 0
+        ? `<tr><td colspan="4" style="text-align:center;color:#94a3b8;padding:20px;">Belum ada transaksi debet/kredit di ${monthLabel}.</td></tr>`
+        : husbandLedgerEntries
+            .map(
+              (entry) => `
+          <tr>
+            <td>${formatDateShort(entry.date)}</td>
+            <td>
+              <strong>${entry.title}</strong><br/>
+              <span style="font-size:11px;color:${entry.txType === 'debit' ? '#059669' : '#0284c7'};">
+                ${entry.txType === 'debit' ? 'Pendapatan (Debet)' : entry.category}
+              </span>
+            </td>
+            <td style="text-align:right;color:#059669;font-weight:700;">
+              ${entry.txType === 'debit' ? formatRupiah(entry.amount) : '-'}
+            </td>
+            <td style="text-align:right;color:#e11d48;font-weight:700;">
+              ${entry.txType === 'credit' ? formatRupiah(entry.amount) : '-'}
+            </td>
+          </tr>`
+            )
+            .join('');
+
+    const printWindow = window.open('', '_blank', 'width=820,height=650');
+    if (!printWindow) {
+      window.print();
+      return;
+    }
+
+    printWindow.document.write(`
+      <!DOCTYPE html>
+      <html>
+        <head>
+          <title>Debet Kredit Suami - ${monthLabel}</title>
+          <style>
+            body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 32px; color: #1e293b; }
+            .header { background: #0284c7; color: #fff; padding: 20px 24px; border-radius: 14px; margin-bottom: 20px; }
+            .header h1 { margin: 0 0 4px 0; font-size: 20px; }
+            .header p { margin: 0; font-size: 13px; opacity: 0.9; }
+            table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+            th { background: #f8fafc; text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: #475569; padding: 12px; border-bottom: 2px solid #e2e8f0; }
+            td { padding: 11px 12px; border-bottom: 1px solid #f1f5f9; font-size: 13px; }
+            .summary { margin-top: 18px; background: #f0f9ff; border: 1px solid #bae6fd; padding: 14px 18px; border-radius: 12px; display: flex; justify-content: space-between; font-size: 13px; font-weight: 700; }
+          </style>
+        </head>
+        <body>
+          <div class="header">
+            <h1>Laporan Debet & Kredit Harian Suami</h1>
+            <p>Periode: ${monthLabel}</p>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th style="width:16%;">Tanggal</th>
+                <th style="width:40%;">Keterangan</th>
+                <th style="width:22%;text-align:right;">Debet (Masuk)</th>
+                <th style="width:22%;text-align:right;">Kredit (Keluar)</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+          <div class="summary">
+            <span style="color:#059669;">Total Debet: ${formatRupiah(totalHusbandIncome)}</span>
+            <span style="color:#e11d48;">Total Kredit: ${formatRupiah(totalHusbandExpense)}</span>
+            <span style="color:#0f172a;">Saldo Akhir: ${formatRupiah(husbandBalance)}</span>
+          </div>
+          <script>window.onload = function() { window.print(); };</script>
+        </body>
+      </html>
+    `);
+    printWindow.document.close();
   };
 
   // ==========================================================================
@@ -1758,139 +2166,119 @@ export default function App() {
                               {week.rangeHint}
                             </span>
                           </div>
-                          <div className="text-[11px] text-slate-500 mt-0.5">
-                            Subtotal Estimasi:{' '}
-                            <span className="font-bold text-rose-700">
-                              {formatRupiah(weekSubtotal)}
-                            </span>
+                          <div className="text-[11px] font-semibold text-rose-600 mt-0.5">
+                            Subtotal Estimasi: {formatRupiah(weekSubtotal)}
                           </div>
                         </div>
 
-                        <button
-                          onClick={() => openAddPlanModal(week.id)}
-                          className="inline-flex items-center gap-1 text-[11px] font-semibold bg-white hover:bg-rose-600 text-rose-600 hover:text-white border border-rose-200 px-2.5 py-1.5 rounded-xl transition-colors shadow-2xs shrink-0"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          Tambah di {week.label}
-                        </button>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            onClick={() => {
+                              setGeneratedImageUrl(null);
+                              setExportModal({ isOpen: true, week });
+                            }}
+                            title={`Cetak PDF / Image ${week.label}`}
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 bg-white hover:bg-rose-50 hover:text-rose-600 border border-slate-200 px-2.5 py-1.5 rounded-xl transition-colors"
+                          >
+                            <Printer className="w-3.5 h-3.5 text-rose-500" />
+                            <span>Cetak</span>
+                          </button>
+
+                          <button
+                            onClick={() => openAddPlanModal(week.id)}
+                            className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-700 bg-white hover:bg-rose-100 border border-rose-200 px-2.5 py-1.5 rounded-xl transition-colors"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>Tambah</span>
+                          </button>
+                        </div>
                       </div>
 
-                      <div className="px-3.5 py-2 bg-white border-b border-rose-50 flex items-center justify-between gap-2">
-                        <span className="text-[11px] text-slate-400">
-                          {weekPlans.length} agenda main
-                        </span>
-                        <button
-                          onClick={() => {
-                            setGeneratedImageUrl(null);
-                            setExportModal({ isOpen: true, week });
-                          }}
-                          className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 hover:text-rose-600 bg-slate-50 hover:bg-rose-50 border border-slate-200 hover:border-rose-200 px-2.5 py-1 rounded-lg transition-colors"
-                        >
-                          <Printer className="w-3.5 h-3.5 text-rose-500" />
-                          Cetak PDF / Image
-                        </button>
-                      </div>
-
-                      <div className="p-3">
-                        {weekPlans.length === 0 ? (
-                          <div className="py-4 px-3 text-center rounded-xl border border-dashed border-slate-200 bg-slate-50/50">
-                            <p className="text-xs text-slate-400">
-                              Belum ada rencana kegiatan di {week.label}.
-                            </p>
-                          </div>
-                        ) : (
-                          <div className="space-y-2.5">
-                            {weekPlans.map((plan) => {
-                              const isCompleted = plan.status === 'completed';
-                              return (
-                                <div
-                                  key={plan.id}
-                                  className={`rounded-xl p-3 border transition-all ${
-                                    isCompleted
-                                      ? 'border-emerald-200/80 bg-emerald-50/30'
-                                      : 'border-slate-200/80 bg-white'
-                                  }`}
-                                >
-                                  <div className="flex items-start justify-between gap-2 mb-1.5">
-                                    <div className="flex flex-wrap items-center gap-1.5">
-                                      {renderCategoryBadge(plan.category)}
-                                      {plan.isSpontaneous && (
-                                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-200">
-                                          [Spontan]
-                                        </span>
-                                      )}
-                                      {isCompleted ? (
-                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-700">
-                                          <CheckCircle2 className="w-3 h-3" />
-                                          Terlaksana
-                                        </span>
-                                      ) : (
-                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 text-slate-600">
-                                          <Clock className="w-3 h-3" />
-                                          Terjadwal
-                                        </span>
-                                      )}
-                                    </div>
-
-                                    <button
-                                      onClick={() => handleDeletePlan(plan)}
-                                      aria-label="Hapus rencana"
-                                      className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
-                                    >
-                                      <Trash2 className="w-4 h-4" />
-                                    </button>
+                      {weekPlans.length === 0 ? (
+                        <div className="px-4 py-4 text-center text-xs text-slate-400">
+                          Belum ada agenda main di {week.label}.
+                        </div>
+                      ) : (
+                        <div className="divide-y divide-rose-50">
+                          {weekPlans.map((plan) => (
+                            <div key={plan.id} className="p-3.5 space-y-2.5">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="space-y-1 min-w-0">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    {renderCategoryBadge(plan.category)}
+                                    {plan.isSpontaneous && (
+                                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-purple-100 text-purple-700">
+                                        Spontan
+                                      </span>
+                                    )}
+                                    {plan.status === 'completed' ? (
+                                      <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700">
+                                        <CheckCircle2 className="w-3 h-3" />
+                                        Terlaksana
+                                      </span>
+                                    ) : (
+                                      <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">
+                                        <Clock className="w-3 h-3" />
+                                        Terjadwal
+                                      </span>
+                                    )}
                                   </div>
 
-                                  <h3 className="text-sm font-bold text-slate-900 mb-1">
+                                  <h3 className="text-sm font-bold text-slate-900 leading-snug">
                                     {plan.title}
                                   </h3>
 
-                                  {plan.notes && (
-                                    <p className="text-xs text-slate-500 mb-2 line-clamp-2">
-                                      {plan.notes}
-                                    </p>
-                                  )}
-
-                                  <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-                                    <div>
-                                      <span className="text-[10px] text-slate-400 block">
-                                        Estimasi Biaya
-                                      </span>
-                                      <span className="text-sm font-bold text-slate-800">
-                                        {formatRupiah(plan.estimatedCost)}
-                                      </span>
-                                      {(plan.plannedDate || plan.plannedTime) && (
-                                        <span className="text-[11px] text-slate-500 ml-2 inline-flex items-center gap-1">
-                                          • {plan.plannedDate ? formatDateShort(plan.plannedDate) : ''}
-                                          {plan.plannedTime ? ` (${plan.plannedTime} WIB)` : ''}
-                                        </span>
-                                      )}
-                                    </div>
-
-                                    {!isCompleted ? (
-                                      <button
-                                        onClick={() => openRealizeFromPlan(plan)}
-                                        className="inline-flex items-center gap-1.5 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-xl shadow-xs transition-colors"
-                                      >
-                                        <Check className="w-3.5 h-3.5" />
-                                        Catat Pengeluaran
-                                      </button>
-                                    ) : (
-                                      <button
-                                        onClick={() => setActiveTab('expenses')}
-                                        className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 hover:underline"
-                                      >
-                                        Lihat Riil
-                                        <ArrowRight className="w-3.5 h-3.5" />
-                                      </button>
+                                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
+                                    {plan.plannedDate && (
+                                      <span>📅 {formatDayDateFull(plan.plannedDate)}</span>
+                                    )}
+                                    {plan.plannedTime && (
+                                      <span>⏰ {plan.plannedTime} WIB</span>
                                     )}
                                   </div>
+
+                                  {plan.notes && (
+                                    <p className="text-[11px] text-slate-500 italic">
+                                      "{plan.notes}"
+                                    </p>
+                                  )}
                                 </div>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
+
+                                <div className="text-right shrink-0">
+                                  <span className="text-[10px] text-slate-400 block">Estimasi</span>
+                                  <span className="text-xs font-extrabold text-slate-900">
+                                    {formatRupiah(plan.estimatedCost)}
+                                  </span>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                                <button
+                                  onClick={() => handleDeletePlan(plan)}
+                                  className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-rose-600 px-2 py-1 rounded-lg transition-colors"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  Hapus
+                                </button>
+
+                                {plan.status === 'planned' ? (
+                                  <button
+                                    onClick={() => openRealizeFromPlan(plan)}
+                                    className="inline-flex items-center gap-1.5 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-xl shadow-xs transition-colors"
+                                  >
+                                    <Check className="w-3.5 h-3.5" />
+                                    Catat Riil
+                                  </button>
+                                ) : (
+                                  <span className="text-[11px] font-semibold text-emerald-600">
+                                    Sudah masuk Pengeluaran Riil ✓
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </section>
                   );
                 })}
@@ -1899,7 +2287,7 @@ export default function App() {
           )}
 
           {/* ------------------------------------------------------------------
-              TAB 2: PENGELUARAN RIIL (ACTUAL EXPENSES - LINKED FROM PLANS)
+              TAB 2: PENGELUARAN RIIL MAIN BARENG
           ------------------------------------------------------------------ */}
           {activeTab === 'expenses' && (
             <div className="space-y-4">
@@ -1907,121 +2295,99 @@ export default function App() {
                 <div>
                   <h2 className="text-base font-bold text-slate-900">Pengeluaran Riil</h2>
                   <p className="text-xs text-slate-500">
-                    Terkoneksi otomatis dari Rencana Rutin
+                    {monthlyExpenses.length} transaksi • Total {formatRupiah(totalActualExpense)}
                   </p>
                 </div>
-
                 <button
                   onClick={openSpontaneousExpenseModal}
-                  className="inline-flex items-center gap-1 text-xs font-semibold bg-slate-800 hover:bg-slate-900 text-white px-3 py-2 rounded-xl shadow-xs transition-colors"
+                  className="inline-flex items-center gap-1 text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white px-3 py-2 rounded-xl shadow-sm transition-colors"
                 >
-                  <Plus className="w-3.5 h-3.5" />
+                  <Plus className="w-4 h-4" />
                   Dadakan
                 </button>
               </div>
 
               {monthlyExpenses.length === 0 ? (
-                <div className="bg-white border border-dashed border-slate-200 rounded-2xl p-8 text-center">
-                  <div className="w-12 h-12 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto mb-3">
-                    <Wallet className="w-6 h-6" />
-                  </div>
-                  <h3 className="text-sm font-bold text-slate-800 mb-1">Belum ada pengeluaran riil</h3>
-                  <p className="text-xs text-slate-500 mb-4">
-                    Selesaikan agenda di menu <strong>Rencana Rutin</strong> untuk mencatat pengeluaran riil tanpa input ulang.
+                <div className="bg-white border border-dashed border-rose-200 rounded-2xl p-8 text-center space-y-2">
+                  <Wallet className="w-8 h-8 text-rose-300 mx-auto" />
+                  <p className="text-xs font-semibold text-slate-600">
+                    Belum ada pengeluaran riil bulan ini
                   </p>
-                  <button
-                    onClick={() => setActiveTab('plans')}
-                    className="text-xs font-semibold bg-rose-600 text-white px-4 py-2 rounded-xl"
-                  >
-                    Ke Rencana Rutin
-                  </button>
+                  <p className="text-[11px] text-slate-400">
+                    Klik "Catat Riil" pada Rencana Rutin atau tambah pengeluaran dadakan.
+                  </p>
                 </div>
               ) : (
                 <div className="space-y-3">
                   {monthlyExpenses.map((exp) => {
-                    const diff = (Number(exp.estimatedCost) || 0) - (Number(exp.actualCost) || 0);
-                    const linkedPlan = appState.plans.find((p) => p.id === exp.planId);
-                    const weekNum = exp.weekNumber || linkedPlan?.weekNumber || 1;
-
+                    const diff = (Number(exp.actualCost) || 0) - (Number(exp.estimatedCost) || 0);
                     return (
                       <div
                         key={exp.id}
-                        className="bg-white rounded-2xl p-3.5 border border-slate-200/80 shadow-xs"
+                        className="bg-white rounded-2xl p-3.5 border border-rose-100 shadow-xs space-y-2.5"
                       >
-                        <div className="flex items-start justify-between gap-2 mb-2">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700 border border-rose-200">
-                              Minggu {weekNum}
-                            </span>
-                            {renderCategoryBadge(exp.category)}
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-indigo-50 text-indigo-700 border border-indigo-200">
-                              {exp.isSpontaneous ? 'Link: [Spontan]' : 'Link: Rencana Rutin'}
-                            </span>
-                          </div>
-                          <button
-                            onClick={() => handleDeleteExpense(exp)}
-                            aria-label="Hapus pengeluaran"
-                            className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-
-                        <h3 className="text-sm font-bold text-slate-900 mb-1">{exp.title}</h3>
-
-                        <div className="flex items-center gap-3 text-[11px] text-slate-500 mb-2.5">
-                          <span className="inline-flex items-center gap-1">
-                            <Calendar className="w-3 h-3" />
-                            {formatDateShort(exp.actualDate)}
-                          </span>
-                          <span className="inline-flex items-center gap-1">
-                            {exp.paidBy === 'Rekening Bersama' ? (
-                              <Users className="w-3 h-3 text-rose-500" />
-                            ) : (
-                              <User className="w-3 h-3 text-slate-500" />
-                            )}
-                            {exp.paidBy}
-                          </span>
-                        </div>
-
-                        {exp.notes && (
-                          <p className="text-xs text-slate-500 bg-slate-50 rounded-lg px-2.5 py-1.5 mb-2.5">
-                            "{exp.notes}"
-                          </p>
-                        )}
-
-                        <div className="flex items-center justify-between pt-2.5 border-t border-slate-100">
-                          <div>
-                            <span className="text-[10px] text-slate-400 block">Nominal Riil</span>
-                            <span className="text-base font-extrabold text-slate-900">
-                              {formatRupiah(exp.actualCost)}
-                            </span>
-                            {!exp.isSpontaneous && (
-                              <span className="text-[11px] text-slate-400 block">
-                                Est: {formatRupiah(exp.estimatedCost)}
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="space-y-1 min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {renderCategoryBadge(exp.category)}
+                              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+                                Minggu {exp.weekNumber || 1}
                               </span>
-                            )}
-                          </div>
-
-                          {!exp.isSpontaneous && (
-                            <div>
-                              {diff > 0 ? (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-1 rounded-xl">
-                                  <TrendingDown className="w-3.5 h-3.5" />
-                                  Hemat {formatRupiah(diff)}
-                                </span>
-                              ) : diff < 0 ? (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200 px-2.5 py-1 rounded-xl">
-                                  <TrendingUp className="w-3.5 h-3.5" />
-                                  Lebih {formatRupiah(Math.abs(diff))}
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-medium bg-slate-100 text-slate-700 px-2.5 py-1 rounded-xl">
-                                  Sesuai Estimasi
+                              {exp.isSpontaneous && (
+                                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-purple-100 text-purple-700">
+                                  Spontan
                                 </span>
                               )}
                             </div>
-                          )}
+                            <h3 className="text-sm font-bold text-slate-900">{exp.title}</h3>
+                            <div className="text-[11px] text-slate-500">
+                              📅 {formatDayDateFull(exp.actualDate)} • 💳 {exp.paidBy}
+                            </div>
+                            {exp.notes && (
+                              <p className="text-[11px] text-slate-500 italic">"{exp.notes}"</p>
+                            )}
+                          </div>
+
+                          <div className="text-right shrink-0">
+                            <span className="text-[10px] text-slate-400 block">Biaya Riil</span>
+                            <span className="text-sm font-extrabold text-slate-900">
+                              {formatRupiah(exp.actualCost)}
+                            </span>
+                            {!exp.isSpontaneous && exp.estimatedCost > 0 && (
+                              <span
+                                className={`inline-flex items-center gap-0.5 text-[10px] font-bold mt-0.5 ${
+                                  diff <= 0 ? 'text-emerald-600' : 'text-rose-600'
+                                }`}
+                              >
+                                {diff <= 0 ? (
+                                  <>
+                                    <TrendingDown className="w-3 h-3" />
+                                    Hemat {formatRupiah(Math.abs(diff))}
+                                  </>
+                                ) : (
+                                  <>
+                                    <TrendingUp className="w-3 h-3" />
+                                    +{formatRupiah(diff)}
+                                  </>
+                                )}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                          <span className="text-[10px] text-slate-400">
+                            {exp.isSpontaneous
+                              ? 'Transaksi di luar rencana rutin'
+                              : `Estimasi awal: ${formatRupiah(exp.estimatedCost)}`}
+                          </span>
+                          <button
+                            onClick={() => handleDeleteExpense(exp)}
+                            className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-rose-600 px-2 py-1 rounded-lg transition-colors"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Hapus
+                          </button>
                         </div>
                       </div>
                     );
@@ -2032,16 +2398,17 @@ export default function App() {
           )}
 
           {/* ------------------------------------------------------------------
-              TAB 3: WISHLIST (IDEA BANK & PROMOTION TO PLAN)
+              TAB 3: WISHLIST IDE QUALITY TIME
           ------------------------------------------------------------------ */}
           {activeTab === 'wishlist' && (
             <div className="space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-base font-bold text-slate-900">Wishlist Berdua</h2>
-                  <p className="text-xs text-slate-500">Bank ide tempat makan & jalan-jalan</p>
+                  <h2 className="text-base font-bold text-slate-900">Wishlist Bareng</h2>
+                  <p className="text-xs text-slate-500">
+                    Kumpulan ide tempat & aktivitas impian berdua
+                  </p>
                 </div>
-
                 <button
                   onClick={() => setIsWishlistModalOpen(true)}
                   className="inline-flex items-center gap-1 text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white px-3 py-2 rounded-xl shadow-sm transition-colors"
@@ -2051,126 +2418,321 @@ export default function App() {
                 </button>
               </div>
 
-              <div className="bg-white p-1 rounded-xl border border-slate-200 grid grid-cols-2 gap-1">
+              {/* Filter Sesuai Sisa Budget */}
+              <div className="flex items-center gap-2 bg-white p-1.5 rounded-2xl border border-rose-100">
                 <button
                   onClick={() => setWishlistFilter('all')}
-                  className={`text-xs font-semibold py-1.5 px-2 rounded-lg transition-colors ${
+                  className={`flex-1 py-1.5 text-xs font-semibold rounded-xl transition-colors ${
                     wishlistFilter === 'all'
                       ? 'bg-rose-600 text-white shadow-xs'
-                      : 'text-slate-600 hover:bg-slate-50'
+                      : 'text-slate-600 hover:bg-rose-50'
                   }`}
                 >
                   Semua Ide ({appState.wishlists.length})
                 </button>
                 <button
                   onClick={() => setWishlistFilter('affordable')}
-                  className={`inline-flex items-center justify-center gap-1 text-xs font-semibold py-1.5 px-2 rounded-lg transition-colors ${
+                  className={`flex-1 py-1.5 text-xs font-semibold rounded-xl transition-colors flex items-center justify-center gap-1 ${
                     wishlistFilter === 'affordable'
                       ? 'bg-emerald-600 text-white shadow-xs'
-                      : 'text-slate-600 hover:bg-slate-50'
+                      : 'text-slate-600 hover:bg-emerald-50'
                   }`}
                 >
                   <Filter className="w-3 h-3" />
-                  Sesuai Sisa Budget
+                  Muat Sisa Budget
                 </button>
               </div>
 
               {displayedWishlists.length === 0 ? (
-                <div className="bg-white border border-dashed border-rose-200 rounded-2xl p-8 text-center">
-                  <div className="w-12 h-12 rounded-full bg-rose-50 text-rose-500 flex items-center justify-center mx-auto mb-3">
-                    <Sparkles className="w-6 h-6" />
-                  </div>
-                  <h3 className="text-sm font-bold text-slate-800 mb-1">
+                <div className="bg-white border border-dashed border-rose-200 rounded-2xl p-8 text-center space-y-2">
+                  <Heart className="w-8 h-8 text-rose-300 mx-auto" />
+                  <p className="text-xs font-semibold text-slate-600">
                     {wishlistFilter === 'affordable'
-                      ? 'Belum ada wishlist di bawah sisa budget'
-                      : 'Wishlist masih kosong'}
-                  </h3>
-                  <p className="text-xs text-slate-500 mb-4">
-                    {wishlistFilter === 'affordable'
-                      ? `Sisa budget aman bulan ini adalah ${formatRupiah(Math.max(0, remainingSafeBudget))}.`
-                      : 'Simpan rekomendasi kafe viral atau tempat liburan impian kalian di sini.'}
+                      ? 'Belum ada wishlist yang pas dengan sisa budget bulan ini'
+                      : 'Belum ada daftar wishlist'}
                   </p>
-                  {wishlistFilter === 'affordable' ? (
-                    <button
-                      onClick={() => setWishlistFilter('all')}
-                      className="text-xs font-semibold bg-slate-800 text-white px-4 py-2 rounded-xl"
-                    >
-                      Tampilkan Semua Wishlist
-                    </button>
-                  ) : (
-                    <button
-                      onClick={() => setIsWishlistModalOpen(true)}
-                      className="text-xs font-semibold bg-rose-600 text-white px-4 py-2 rounded-xl"
-                    >
-                      + Tambah Wishlist
-                    </button>
-                  )}
                 </div>
               ) : (
                 <div className="space-y-3">
                   {displayedWishlists.map((wish) => {
-                    const priorityObj = PRIORITIES.find((p) => p.id === wish.priority) || PRIORITIES[1];
+                    const prio = PRIORITIES.find((p) => p.id === wish.priority) || PRIORITIES[1];
                     return (
                       <div
                         key={wish.id}
-                        className="bg-white rounded-2xl p-3.5 border border-slate-200/80 shadow-xs"
+                        className="bg-white rounded-2xl p-3.5 border border-rose-100 shadow-xs space-y-2.5"
                       >
-                        <div className="flex items-start justify-between gap-2 mb-2">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {renderCategoryBadge(wish.category)}
-                            <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border ${priorityObj.color}`}>
-                              {wish.priority}
-                            </span>
-                            {wish.isScheduled && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-100 text-indigo-700">
-                                <CheckCircle2 className="w-3 h-3" />
-                                Sudah Dijadwalkan
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="space-y-1 min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {renderCategoryBadge(wish.category)}
+                              <span
+                                className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${prio.color}`}
+                              >
+                                {prio.label}
                               </span>
+                            </div>
+                            <h3 className="text-sm font-bold text-slate-900">{wish.title}</h3>
+                            {wish.notes && (
+                              <p className="text-[11px] text-slate-500">{wish.notes}</p>
+                            )}
+                            {wish.referenceLink && (
+                              <a
+                                href={wish.referenceLink}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:underline pt-0.5"
+                              >
+                                <ExternalLink className="w-3 h-3" />
+                                Lihat Referensi
+                              </a>
                             )}
                           </div>
 
-                          <button
-                            onClick={() => handleDeleteWishlist(wish)}
-                            aria-label="Hapus wishlist"
-                            className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-
-                        <div className="flex items-center gap-1.5 mb-1">
-                          <h3 className="text-sm font-bold text-slate-900">{wish.title}</h3>
-                          {wish.referenceLink && (
-                            <a
-                              href={wish.referenceLink}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              title="Buka Link Referensi"
-                              className="text-rose-600 hover:text-rose-700 p-0.5"
-                            >
-                              <ExternalLink className="w-3.5 h-3.5" />
-                            </a>
-                          )}
-                        </div>
-
-                        {wish.notes && (
-                          <p className="text-xs text-slate-500 mb-2.5">{wish.notes}</p>
-                        )}
-
-                        <div className="flex items-center justify-between pt-2.5 border-t border-slate-100">
-                          <div>
-                            <span className="text-[10px] text-slate-400 block">Perkiraan Biaya</span>
-                            <span className="text-sm font-bold text-slate-800">
+                          <div className="text-right shrink-0">
+                            <span className="text-[10px] text-slate-400 block">Perkiraan</span>
+                            <span className="text-xs font-extrabold text-slate-900">
                               {formatRupiah(wish.estimatedCost)}
                             </span>
                           </div>
+                        </div>
+
+                        <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                          <button
+                            onClick={() => handleDeleteWishlist(wish)}
+                            className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-rose-600 px-2 py-1 rounded-lg transition-colors"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Hapus
+                          </button>
 
                           <button
-                            onClick={() => openPromoteWishlistModal(wish)}
-                            className="inline-flex items-center gap-1.5 text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white px-3 py-2 rounded-xl shadow-xs transition-colors"
+                            onClick={() =>
+                              setPromoteModal({ isOpen: true, wish, weekNumber: 1 })
+                            }
+                            className="inline-flex items-center gap-1 text-xs font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 px-3 py-1.5 rounded-xl transition-colors"
                           >
-                            <Calendar className="w-3.5 h-3.5" />
-                            Jadwalkan ke Rencana
+                            <span>Jadwalkan</span>
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ------------------------------------------------------------------
+              TAB 4: PENGELUARAN & PENDAPATAN HARIAN SUAMI (DEBET / KREDIT)
+          ------------------------------------------------------------------ */}
+          {activeTab === 'husband' && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-bold text-slate-900">Harian Suami</h2>
+                  <p className="text-xs text-slate-500">
+                    Monitoring Debet & Kredit bulanan pribadi
+                  </p>
+                </div>
+                <button
+                  onClick={() => {
+                    setHusbandLedgerImageUrl(null);
+                    setIsHusbandPrintModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold bg-white hover:bg-sky-50 text-sky-700 border border-sky-200 px-3 py-2 rounded-xl shadow-xs transition-colors"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Cetak Debet/Kredit</span>
+                </button>
+              </div>
+
+              {/* Monitoring Mini Pendapatan (Debet) vs Pengeluaran (Kredit) */}
+              <div className="bg-gradient-to-br from-sky-700 via-blue-700 to-slate-900 rounded-2xl p-3.5 text-white shadow-sm space-y-2.5">
+                <div className="flex items-center justify-between border-b border-white/15 pb-2">
+                  <div>
+                    <span className="text-[10px] uppercase tracking-wider text-sky-200 block">
+                      Sisa Saldo Bulan Ini
+                    </span>
+                    <span
+                      className={`text-lg font-extrabold tracking-tight ${
+                        husbandBalance < 0 ? 'text-rose-300' : 'text-white'
+                      }`}
+                    >
+                      {formatRupiah(husbandBalance)}
+                    </span>
+                  </div>
+                  <span className="text-[10px] font-semibold bg-white/15 px-2.5 py-1 rounded-full">
+                    {AVAILABLE_MONTHS.find((m) => m.value === currentMonth)?.label}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="bg-white/10 rounded-xl px-2.5 py-2">
+                    <span className="text-[10px] text-emerald-200 block">
+                      Pendapatan (Debet)
+                    </span>
+                    <span className="text-xs font-extrabold text-emerald-300">
+                      +{formatRupiah(totalHusbandIncome)}
+                    </span>
+                  </div>
+                  <div className="bg-white/10 rounded-xl px-2.5 py-2">
+                    <span className="text-[10px] text-rose-200 block">
+                      Pengeluaran (Kredit)
+                    </span>
+                    <span className="text-xs font-extrabold text-rose-300">
+                      -{formatRupiah(totalHusbandExpense)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Form Input Cepat (Toggle Pengeluaran / Pendapatan) */}
+              <form
+                onSubmit={handleAddHusbandTransaction}
+                className="bg-white rounded-2xl p-3.5 border border-slate-200/80 shadow-xs space-y-2.5"
+              >
+                <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => setHusbandTxType('expense')}
+                    className={`py-1.5 text-xs font-bold rounded-lg transition-colors ${
+                      husbandTxType === 'expense'
+                        ? 'bg-rose-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    − Pengeluaran (Kredit)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setHusbandTxType('income')}
+                    className={`py-1.5 text-xs font-bold rounded-lg transition-colors ${
+                      husbandTxType === 'income'
+                        ? 'bg-emerald-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    + Pendapatan (Debet)
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-5 gap-2">
+                  <input
+                    type="text"
+                    required
+                    value={husbandForm.title}
+                    onChange={(e) => setHusbandForm({ ...husbandForm, title: e.target.value })}
+                    placeholder={
+                      husbandTxType === 'income'
+                        ? 'Sumber (cth: Gaji, Bonus)'
+                        : 'Keterangan (cth: Makan, Bensin)'
+                    }
+                    className="col-span-3 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-sky-500"
+                  />
+                  <input
+                    type="number"
+                    required
+                    min="1"
+                    step="500"
+                    value={husbandForm.amount}
+                    onChange={(e) => setHusbandForm({ ...husbandForm, amount: e.target.value })}
+                    placeholder="Nominal (Rp)"
+                    className="col-span-2 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold focus:outline-none focus:ring-2 focus:ring-sky-500"
+                  />
+                </div>
+
+                <div className="grid grid-cols-12 gap-2">
+                  {husbandTxType === 'expense' ? (
+                    <select
+                      value={husbandForm.category}
+                      onChange={(e) =>
+                        setHusbandForm({ ...husbandForm, category: e.target.value })
+                      }
+                      className="col-span-5 px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-[11px] font-medium focus:outline-none focus:ring-2 focus:ring-sky-500"
+                    >
+                      {HUSBAND_CATEGORIES.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {cat}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <div className="col-span-5 px-2.5 py-2 bg-emerald-50 border border-emerald-200 rounded-xl text-[11px] font-semibold text-emerald-700 flex items-center justify-center">
+                      Kas Masuk (Debet)
+                    </div>
+                  )}
+
+                  <input
+                    type="date"
+                    required
+                    value={husbandForm.date}
+                    onChange={(e) => setHusbandForm({ ...husbandForm, date: e.target.value })}
+                    className="col-span-4 px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-[11px] focus:outline-none focus:ring-2 focus:ring-sky-500"
+                  />
+
+                  <button
+                    type="submit"
+                    className={`col-span-3 text-white text-xs font-bold rounded-xl py-2 px-2 shadow-xs transition-colors ${
+                      husbandTxType === 'income'
+                        ? 'bg-emerald-600 hover:bg-emerald-700'
+                        : 'bg-sky-600 hover:bg-sky-700'
+                    }`}
+                  >
+                    Simpan
+                  </button>
+                </div>
+              </form>
+
+              {/* Mutasi Debet & Kredit Bulan Ini */}
+              {husbandLedgerEntries.length === 0 ? (
+                <div className="bg-white border border-dashed border-slate-200 rounded-2xl p-7 text-center">
+                  <p className="text-xs text-slate-400">
+                    Belum ada catatan pendapatan maupun pengeluaran suami di bulan ini.
+                  </p>
+                </div>
+              ) : (
+                <div className="bg-white rounded-2xl border border-slate-200/80 divide-y divide-slate-100 overflow-hidden shadow-xs">
+                  {[...husbandLedgerEntries].reverse().map((item) => {
+                    const isDebit = item.txType === 'debit';
+                    return (
+                      <div
+                        key={`${item.txType}-${item.id}`}
+                        className="px-3.5 py-2.5 flex items-center justify-between gap-2 hover:bg-slate-50/70"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-bold text-slate-900 truncate">
+                            {item.title}
+                          </div>
+                          <div className="flex items-center gap-2 text-[10px] text-slate-500 mt-0.5">
+                            <span
+                              className={`font-semibold px-1.5 py-0.5 rounded-md ${
+                                isDebit
+                                  ? 'bg-emerald-50 text-emerald-700'
+                                  : 'bg-sky-50 text-sky-700'
+                              }`}
+                            >
+                              {isDebit ? 'Debet • Pendapatan' : `Kredit • ${item.category}`}
+                            </span>
+                            <span>• {formatDateShort(item.date)}</span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span
+                            className={`text-xs font-extrabold ${
+                              isDebit ? 'text-emerald-600' : 'text-rose-600'
+                            }`}
+                          >
+                            {isDebit ? '+' : '-'}
+                            {formatRupiah(item.amount)}
+                          </span>
+                          <button
+                            onClick={() => handleDeleteHusbandTransaction(item)}
+                            aria-label="Hapus catatan"
+                            className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         </div>
                       </div>
@@ -2183,9 +2745,9 @@ export default function App() {
         </main>
 
         {/* ====================================================================
-            BOTTOM NAVIGATION BAR (3 MENU UTAMA)
+            BOTTOM NAVIGATION BAR (4 MENU UTAMA)
         ==================================================================== */}
-        <nav className="sticky bottom-0 z-30 bg-white/95 backdrop-blur-md border-t border-rose-100 px-3 py-2 grid grid-cols-3 gap-1 shadow-lg">
+        <nav className="sticky bottom-0 z-30 bg-white/95 backdrop-blur-md border-t border-rose-100 px-2 py-2 grid grid-cols-4 gap-1 shadow-lg">
           <button
             onClick={() => setActiveTab('plans')}
             className={`flex flex-col items-center justify-center py-1.5 rounded-2xl transition-colors ${
@@ -2194,8 +2756,8 @@ export default function App() {
                 : 'text-slate-500 hover:bg-slate-50 font-medium'
             }`}
           >
-            <Calendar className="w-5 h-5 mb-0.5" />
-            <span className="text-[11px]">Rencana Rutin</span>
+            <Calendar className="w-4 h-4 mb-0.5" />
+            <span className="text-[10px]">Rencana</span>
           </button>
 
           <button
@@ -2206,8 +2768,8 @@ export default function App() {
                 : 'text-slate-500 hover:bg-slate-50 font-medium'
             }`}
           >
-            <Wallet className="w-5 h-5 mb-0.5" />
-            <span className="text-[11px]">Pengeluaran Riil</span>
+            <Wallet className="w-4 h-4 mb-0.5" />
+            <span className="text-[10px]">Riil Main</span>
           </button>
 
           <button
@@ -2218,8 +2780,20 @@ export default function App() {
                 : 'text-slate-500 hover:bg-slate-50 font-medium'
             }`}
           >
-            <Heart className="w-5 h-5 mb-0.5" />
-            <span className="text-[11px]">Wishlist</span>
+            <Heart className="w-4 h-4 mb-0.5" />
+            <span className="text-[10px]">Wishlist</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('husband')}
+            className={`flex flex-col items-center justify-center py-1.5 rounded-2xl transition-colors ${
+              activeTab === 'husband'
+                ? 'bg-sky-50 text-sky-600 font-bold'
+                : 'text-slate-500 hover:bg-slate-50 font-medium'
+            }`}
+          >
+            <Receipt className="w-4 h-4 mb-0.5" />
+            <span className="text-[10px]">Harian Suami</span>
           </button>
         </nav>
 
@@ -2229,26 +2803,24 @@ export default function App() {
         {toast && (
           <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 w-[90%] max-w-sm">
             <div
-              className={`px-4 py-3 rounded-2xl shadow-xl text-xs font-semibold flex items-center gap-2 border ${
-                toast.type === 'warning'
-                  ? 'bg-amber-900 text-amber-100 border-amber-700'
-                  : 'bg-slate-900 text-white border-slate-700'
+              className={`px-4 py-3 rounded-2xl shadow-xl text-xs font-semibold flex items-center gap-2 text-white ${
+                toast.type === 'warning' ? 'bg-amber-600' : 'bg-slate-900'
               }`}
             >
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              <Sparkles className="w-4 h-4 text-rose-300 shrink-0" />
               <span>{toast.message}</span>
             </div>
           </div>
         )}
 
         {/* ====================================================================
-            MODAL 1: EDIT BATAS BUDGET BULANAN
+            MODAL 1: EDIT ANGGARAN BULANAN
         ==================================================================== */}
         {isBudgetModalOpen && (
           <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
             <div className="bg-white w-full max-w-md rounded-3xl p-5 shadow-2xl">
               <div className="flex items-center justify-between mb-4">
-                <h3 className="text-base font-bold text-slate-900">Atur Budget Bulanan</h3>
+                <h3 className="text-base font-bold text-slate-900">Atur Anggaran Bulanan</h3>
                 <button
                   onClick={() => setIsBudgetModalOpen(false)}
                   className="p-1.5 text-slate-400 hover:text-slate-700 rounded-full"
@@ -2258,8 +2830,8 @@ export default function App() {
               </div>
               <form onSubmit={handleSaveBudget} className="space-y-4">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Batas Maksimal Pengeluaran (Rp)
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    Batas Maksimal Pengeluaran Main ({AVAILABLE_MONTHS.find((m) => m.value === currentMonth)?.label})
                   </label>
                   <input
                     type="number"
@@ -2269,28 +2841,42 @@ export default function App() {
                     value={budgetInput}
                     onChange={(e) => setBudgetInput(e.target.value)}
                     placeholder="Contoh: 1500000"
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold focus:outline-none focus:ring-2 focus:ring-rose-500"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-rose-500"
                   />
                 </div>
-                <button
-                  type="submit"
-                  className="w-full py-3 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl shadow-sm transition-colors"
-                >
-                  Simpan Batas Budget
-                </button>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsBudgetModalOpen(false)}
+                    className="flex-1 py-2.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    className="flex-1 py-2.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-sm"
+                  >
+                    Simpan Anggaran
+                  </button>
+                </div>
               </form>
             </div>
           </div>
         )}
 
         {/* ====================================================================
-            MODAL 2: TAMBAH RENCANA RUTIN (MINGGU + JAM)
+            MODAL 2: TAMBAH RENCANA RUTIN (DENGAN PILIHAN MINGGU & JAM)
         ==================================================================== */}
         {isPlanModalOpen && (
           <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
             <div className="bg-white w-full max-w-md rounded-3xl p-5 shadow-2xl max-h-[90vh] overflow-y-auto">
               <div className="flex items-center justify-between mb-4">
-                <h3 className="text-base font-bold text-slate-900">Tambah Rencana Main</h3>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">Tambah Rencana Main</h3>
+                  <p className="text-[11px] text-slate-500">
+                    Jadwalkan agenda quality time & estimasi biayanya
+                  </p>
+                </div>
                 <button
                   onClick={() => setIsPlanModalOpen(false)}
                   className="p-1.5 text-slate-400 hover:text-slate-700 rounded-full"
@@ -2298,17 +2884,18 @@ export default function App() {
                   <X className="w-5 h-5" />
                 </button>
               </div>
+
               <form onSubmit={handleAddPlan} className="space-y-3.5">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Pilih Minggu
+                    Jadwal Minggu ke-
                   </label>
                   <select
                     value={newPlanForm.weekNumber}
                     onChange={(e) =>
                       setNewPlanForm({ ...newPlanForm, weekNumber: Number(e.target.value) })
                     }
-                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-rose-500"
+                    className="w-full px-3 py-2.5 bg-rose-50/70 border border-rose-200 rounded-xl text-xs font-semibold text-rose-800 focus:outline-none focus:ring-2 focus:ring-rose-500"
                   >
                     {WEEKS.map((w) => (
                       <option key={w.id} value={w.id}>
@@ -2320,27 +2907,29 @@ export default function App() {
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Nama Kegiatan / Agenda Main
+                    Nama Aktivitas / Agenda Main *
                   </label>
                   <input
                     type="text"
                     required
                     value={newPlanForm.title}
                     onChange={(e) => setNewPlanForm({ ...newPlanForm, title: e.target.value })}
-                    placeholder="Misal: Ngopi Sore & Beli Buku"
+                    placeholder="Contoh: Ngopi Sore & Jalan Santai"
                     className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
                       Kategori
                     </label>
                     <select
                       value={newPlanForm.category}
-                      onChange={(e) => setNewPlanForm({ ...newPlanForm, category: e.target.value })}
-                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-rose-500"
+                      onChange={(e) =>
+                        setNewPlanForm({ ...newPlanForm, category: e.target.value })
+                      }
+                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
                     >
                       {CATEGORIES.map((c) => (
                         <option key={c.id} value={c.id}>
@@ -2363,29 +2952,36 @@ export default function App() {
                         setNewPlanForm({ ...newPlanForm, estimatedCost: e.target.value })
                       }
                       placeholder="150000"
-                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-rose-500"
+                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold focus:outline-none focus:ring-2 focus:ring-rose-500"
                     />
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Tanggal (Opsional)
+                      Tanggal Main (Opsional)
                     </label>
                     <input
                       type="date"
                       value={newPlanForm.plannedDate}
-                      onChange={(e) =>
-                        setNewPlanForm({ ...newPlanForm, plannedDate: e.target.value })
-                      }
+                      onChange={(e) => {
+                        const dateVal = e.target.value;
+                        setNewPlanForm({
+                          ...newPlanForm,
+                          plannedDate: dateVal,
+                          weekNumber: dateVal
+                            ? getWeekFromDateString(dateVal)
+                            : newPlanForm.weekNumber,
+                        });
+                      }}
                       className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
                     />
                   </div>
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Jam (Opsional)
+                      Jam Main (Opsional)
                     </label>
                     <input
                       type="time"
@@ -2400,42 +2996,53 @@ export default function App() {
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Catatan (Opsional)
+                    Catatan Tambahan
                   </label>
                   <input
                     type="text"
                     value={newPlanForm.notes}
                     onChange={(e) => setNewPlanForm({ ...newPlanForm, notes: e.target.value })}
-                    placeholder="Catatan tempat atau menu favorit..."
+                    placeholder="Contoh: Bawa payung, reservasi dulu..."
                     className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
                   />
                 </div>
 
-                <button
-                  type="submit"
-                  className="w-full py-3 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl shadow-sm transition-colors"
-                >
-                  Simpan ke Rencana Rutin
-                </button>
+                <div className="flex gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsPlanModalOpen(false)}
+                    className="flex-1 py-2.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    className="flex-1 py-2.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-sm"
+                  >
+                    Simpan Rencana
+                  </button>
+                </div>
               </form>
             </div>
           </div>
         )}
 
         {/* ====================================================================
-            MODAL 3: REALISASI PENGELUARAN RIIL (LINKED / SPONTAN)
+            MODAL 3: REALISASI PENGELUARAN RIIL (LINKED / DADAKAN)
         ==================================================================== */}
         {realizeModal.isOpen && (
           <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
             <div className="bg-white w-full max-w-md rounded-3xl p-5 shadow-2xl max-h-[90vh] overflow-y-auto">
-              <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center justify-between mb-4">
                 <div>
                   <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 block">
                     {realizeModal.isSpontaneous
-                      ? 'Pengeluaran Spontan'
-                      : `Terhubung dari Minggu ${realizeModal.weekNumber}`}
+                      ? 'Pengeluaran Dadakan (Spontan)'
+                      : 'Realisasi Rencana Rutin'}
                   </span>
-                  <h3 className="text-base font-bold text-slate-900">Catat Pengeluaran Riil</h3>
+                  <h3 className="text-base font-bold text-slate-900">
+                    Catat Pengeluaran Riil
+                  </h3>
                 </div>
                 <button
                   onClick={() => setRealizeModal((prev) => ({ ...prev, isOpen: false }))}
@@ -2445,99 +3052,64 @@ export default function App() {
                 </button>
               </div>
 
-              <form onSubmit={handleSubmitExpense} className="space-y-3.5">
-                {realizeModal.isSpontaneous ? (
-                  <>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Nama Pengeluaran Spontan
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={realizeModal.title}
-                        onChange={(e) =>
-                          setRealizeModal({ ...realizeModal, title: e.target.value })
-                        }
-                        placeholder="Misal: Jajan Es Kopi & Roti"
-                        className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
-                      />
-                    </div>
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1">
-                          Kategori
-                        </label>
-                        <select
-                          value={realizeModal.category}
-                          onChange={(e) =>
-                            setRealizeModal({ ...realizeModal, category: e.target.value })
-                          }
-                          className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                        >
-                          {CATEGORIES.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1">
-                          Minggu Ke-
-                        </label>
-                        <select
-                          value={realizeModal.weekNumber}
-                          onChange={(e) =>
-                            setRealizeModal({
-                              ...realizeModal,
-                              weekNumber: Number(e.target.value),
-                            })
-                          }
-                          className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
-                        >
-                          {WEEKS.map((w) => (
-                            <option key={w.id} value={w.id}>
-                              {w.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
-                  </>
-                ) : (
-                  <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3">
-                    <div className="text-xs font-bold text-slate-900">{realizeModal.title}</div>
-                    <div className="text-[11px] text-slate-500 mt-0.5">
-                      Kategori: {realizeModal.category} • Estimasi:{' '}
-                      <span className="font-semibold text-slate-700">
-                        {formatRupiah(realizeModal.estimatedCost)}
-                      </span>
-                    </div>
-                  </div>
-                )}
-
+              <form onSubmit={handleSaveExpense} className="space-y-3.5">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Nominal Riil yang Dibayar (Rp)
+                    Nama Aktivitas / Transaksi *
                   </label>
                   <input
-                    type="number"
+                    type="text"
                     required
-                    min="0"
-                    step="1000"
-                    value={realizeModal.actualCost}
-                    onChange={(e) =>
-                      setRealizeModal({ ...realizeModal, actualCost: e.target.value })
-                    }
-                    className="w-full px-3.5 py-2.5 bg-emerald-50/50 border border-emerald-300 rounded-xl text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    value={realizeModal.title}
+                    onChange={(e) => setRealizeModal({ ...realizeModal, title: e.target.value })}
+                    placeholder="Contoh: Beli Es Krim & Jalan Sore"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Tanggal Bayar
+                      Kategori
+                    </label>
+                    <select
+                      value={realizeModal.category}
+                      onChange={(e) =>
+                        setRealizeModal({ ...realizeModal, category: e.target.value })
+                      }
+                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    >
+                      {CATEGORIES.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Biaya Riil (Rp) *
+                    </label>
+                    <input
+                      type="number"
+                      required
+                      min="0"
+                      step="1000"
+                      value={realizeModal.actualCost}
+                      onChange={(e) =>
+                        setRealizeModal({ ...realizeModal, actualCost: e.target.value })
+                      }
+                      placeholder="135000"
+                      className="w-full px-3 py-2.5 bg-emerald-50/70 border border-emerald-200 rounded-xl text-xs font-extrabold text-emerald-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Tanggal Transaksi
                     </label>
                     <input
                       type="date"
@@ -2546,19 +3118,20 @@ export default function App() {
                       onChange={(e) =>
                         setRealizeModal({ ...realizeModal, actualDate: e.target.value })
                       }
-                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     />
                   </div>
+
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Sumber Dana
+                      Dibayar Oleh
                     </label>
                     <select
                       value={realizeModal.paidBy}
                       onChange={(e) =>
                         setRealizeModal({ ...realizeModal, paidBy: e.target.value })
                       }
-                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     >
                       <option value="Rekening Bersama">Rekening Bersama</option>
                       <option value="Suami">Suami</option>
@@ -2569,36 +3142,50 @@ export default function App() {
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Catatan Transaksi (Opsional)
+                    Catatan Realisasi
                   </label>
                   <input
                     type="text"
                     value={realizeModal.notes}
                     onChange={(e) => setRealizeModal({ ...realizeModal, notes: e.target.value })}
-                    placeholder="Misal: Dapat diskon kartu / promo..."
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                    placeholder="Contoh: Pakai promo kartu debit..."
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   />
                 </div>
 
-                <button
-                  type="submit"
-                  className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-sm transition-colors"
-                >
-                  Simpan ke Pengeluaran Riil
-                </button>
+                <div className="flex gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setRealizeModal((prev) => ({ ...prev, isOpen: false }))}
+                    className="flex-1 py-2.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    className="flex-1 py-2.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-sm"
+                  >
+                    Simpan Pengeluaran
+                  </button>
+                </div>
               </form>
             </div>
           </div>
         )}
 
         {/* ====================================================================
-            MODAL 4: TAMBAH WISHLIST BARU
+            MODAL 4: TAMBAH WISHLIST IDE BARU
         ==================================================================== */}
         {isWishlistModalOpen && (
           <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
             <div className="bg-white w-full max-w-md rounded-3xl p-5 shadow-2xl max-h-[90vh] overflow-y-auto">
               <div className="flex items-center justify-between mb-4">
-                <h3 className="text-base font-bold text-slate-900">Tambah Ide Wishlist</h3>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">Tambah Wishlist Bareng</h3>
+                  <p className="text-[11px] text-slate-500">
+                    Simpan ide tempat atau aktivitas impian berdua
+                  </p>
+                </div>
                 <button
                   onClick={() => setIsWishlistModalOpen(false)}
                   className="p-1.5 text-slate-400 hover:text-slate-700 rounded-full"
@@ -2606,10 +3193,11 @@ export default function App() {
                   <X className="w-5 h-5" />
                 </button>
               </div>
+
               <form onSubmit={handleAddWishlist} className="space-y-3.5">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Nama Tempat / Aktivitas Impian
+                    Nama Tempat / Ide Main *
                   </label>
                   <input
                     type="text"
@@ -2618,12 +3206,12 @@ export default function App() {
                     onChange={(e) =>
                       setNewWishlistForm({ ...newWishlistForm, title: e.target.value })
                     }
-                    placeholder="Misal: Staycation Vila Lembang"
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                    placeholder="Contoh: Staycation Vila Lembang"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
                       Kategori
@@ -2633,7 +3221,7 @@ export default function App() {
                       onChange={(e) =>
                         setNewWishlistForm({ ...newWishlistForm, category: e.target.value })
                       }
-                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
                     >
                       {CATEGORIES.map((c) => (
                         <option key={c.id} value={c.id}>
@@ -2642,6 +3230,7 @@ export default function App() {
                       ))}
                     </select>
                   </div>
+
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
                       Perkiraan Biaya (Rp)
@@ -2654,22 +3243,22 @@ export default function App() {
                       onChange={(e) =>
                         setNewWishlistForm({ ...newWishlistForm, estimatedCost: e.target.value })
                       }
-                      placeholder="250000"
-                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold"
+                      placeholder="300000"
+                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold focus:outline-none focus:ring-2 focus:ring-rose-500"
                     />
                   </div>
                 </div>
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Prioritas
+                    Tingkat Prioritas
                   </label>
                   <select
                     value={newWishlistForm.priority}
                     onChange={(e) =>
                       setNewWishlistForm({ ...newWishlistForm, priority: e.target.value })
                     }
-                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
                   >
                     {PRIORITIES.map((p) => (
                       <option key={p.id} value={p.id}>
@@ -2681,7 +3270,7 @@ export default function App() {
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Link Referensi IG / TikTok / Maps (Opsional)
+                    Link Referensi (Google Maps / IG / TikTok)
                   </label>
                   <input
                     type="url"
@@ -2690,7 +3279,7 @@ export default function App() {
                       setNewWishlistForm({ ...newWishlistForm, referenceLink: e.target.value })
                     }
                     placeholder="https://..."
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
                   />
                 </div>
 
@@ -2704,30 +3293,39 @@ export default function App() {
                     onChange={(e) =>
                       setNewWishlistForm({ ...newWishlistForm, notes: e.target.value })
                     }
-                    placeholder="Menu wajib atau info reservasi..."
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"
+                    placeholder="Menu wajib coba atau waktu terbaik..."
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
                   />
                 </div>
 
-                <button
-                  type="submit"
-                  className="w-full py-3 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl shadow-sm transition-colors"
-                >
-                  Simpan ke Wishlist
-                </button>
+                <div className="flex gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsWishlistModalOpen(false)}
+                    className="flex-1 py-2.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    className="flex-1 py-2.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-sm"
+                  >
+                    Simpan Ide
+                  </button>
+                </div>
               </form>
             </div>
           </div>
         )}
 
         {/* ====================================================================
-            MODAL 5: JADWALKAN WISHLIST KE MINGGU RENCANA
+            MODAL 5: PROMOSI WISHLIST -> JADWALKAN KE MINGGU TERTENTU
         ==================================================================== */}
         {promoteModal.isOpen && promoteModal.wish && (
-          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
-            <div className="bg-white w-full max-w-md rounded-3xl p-5 shadow-2xl">
+          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white w-full max-w-sm rounded-3xl p-5 shadow-2xl">
               <div className="flex items-center justify-between mb-3">
-                <h3 className="text-base font-bold text-slate-900">Jadwalkan ke Rencana Rutin</h3>
+                <h3 className="text-base font-bold text-slate-900">Jadwalkan ke Rencana</h3>
                 <button
                   onClick={() => setPromoteModal({ isOpen: false, wish: null, weekNumber: 1 })}
                   className="p-1.5 text-slate-400 hover:text-slate-700 rounded-full"
@@ -2735,25 +3333,22 @@ export default function App() {
                   <X className="w-5 h-5" />
                 </button>
               </div>
-
-              <div className="bg-rose-50 border border-rose-100 rounded-2xl p-3 mb-4">
-                <div className="text-xs font-bold text-slate-900">{promoteModal.wish.title}</div>
-                <div className="text-[11px] text-rose-700 font-semibold mt-0.5">
-                  Perkiraan Biaya: {formatRupiah(promoteModal.wish.estimatedCost)}
-                </div>
-              </div>
-
+              <p className="text-xs text-slate-600 mb-3">
+                Masukkan <strong>"{promoteModal.wish.title}"</strong> (
+                {formatRupiah(promoteModal.wish.estimatedCost)}) ke jadwal bulan{' '}
+                <strong>{AVAILABLE_MONTHS.find((m) => m.value === currentMonth)?.label}</strong>:
+              </p>
               <form onSubmit={handleConfirmPromoteWishlist} className="space-y-4">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Masukkan ke Minggu Ke Berapa?
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Pilih Minggu Pelaksanaan
                   </label>
                   <select
                     value={promoteModal.weekNumber}
                     onChange={(e) =>
                       setPromoteModal({ ...promoteModal, weekNumber: Number(e.target.value) })
                     }
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold"
+                    className="w-full px-3 py-2.5 bg-rose-50 border border-rose-200 rounded-xl text-xs font-semibold text-rose-800"
                   >
                     {WEEKS.map((w) => (
                       <option key={w.id} value={w.id}>
@@ -2762,20 +3357,28 @@ export default function App() {
                     ))}
                   </select>
                 </div>
-
-                <button
-                  type="submit"
-                  className="w-full py-3 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl shadow-sm transition-colors"
-                >
-                  Konfirmasi & Masukkan ke Jadwal
-                </button>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPromoteModal({ isOpen: false, wish: null, weekNumber: 1 })}
+                    className="flex-1 py-2.5 text-xs font-semibold text-slate-600 bg-slate-100 rounded-xl"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    className="flex-1 py-2.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-sm"
+                  >
+                    Masukkan Rencana
+                  </button>
+                </div>
               </form>
             </div>
           </div>
         )}
 
         {/* ====================================================================
-            MODAL 6: CETAK / EXPORT JADWAL MINGGUAN (PDF & IMAGE)
+            MODAL 6: CETAK JADWAL MINGGUAN (PDF & IMAGE PNG)
         ==================================================================== */}
         {exportModal.isOpen && exportModal.week && (
           <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
@@ -2783,10 +3386,10 @@ export default function App() {
               <div className="flex items-center justify-between mb-3">
                 <div>
                   <span className="text-[10px] font-bold uppercase tracking-wider text-rose-600 block">
-                    Export Rencana Mingguan
+                    Pratinjau Jadwal Mingguan
                   </span>
                   <h3 className="text-base font-bold text-slate-900">
-                    Pratinjau Jadwal {exportModal.week.label}
+                    Cetak / Simpan {exportModal.week.label}
                   </h3>
                 </div>
                 <button
@@ -2812,60 +3415,53 @@ export default function App() {
 
                 return (
                   <div className="space-y-4">
-                    {/* Kartu Pratinjau Jadwal */}
                     <div className="border border-rose-200 rounded-2xl overflow-hidden bg-white shadow-xs">
                       <div className="bg-gradient-to-r from-rose-600 to-pink-600 px-4 py-3 text-white">
                         <div className="flex items-center justify-between">
-                          <h4 className="text-sm font-bold">
-                            KitaMain — {week.label}
-                          </h4>
+                          <h4 className="text-sm font-bold">KitaMain • {week.label}</h4>
                           <span className="text-[10px] bg-white/20 px-2 py-0.5 rounded-full font-medium">
                             {monthLabel}
                           </span>
                         </div>
-                        <p className="text-[11px] text-rose-100 mt-0.5">
-                          Periode {week.rangeHint}
-                        </p>
+                        <p className="text-[11px] text-rose-100 mt-0.5">{week.rangeHint}</p>
                       </div>
 
                       <div className="overflow-x-auto">
                         <table className="w-full text-left border-collapse">
                           <thead>
                             <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                              <th className="py-2.5 px-3">Hari / Tanggal</th>
-                              <th className="py-2.5 px-3">Agenda Main</th>
-                              <th className="py-2.5 px-2.5">Jam</th>
-                              <th className="py-2.5 px-3 text-right">Estimasi</th>
+                              <th className="py-2 px-2.5">Hari / Tgl</th>
+                              <th className="py-2 px-2.5">Agenda Main</th>
+                              <th className="py-2 px-2.5">Jam</th>
+                              <th className="py-2 px-2.5 text-right">Estimasi</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-slate-100 text-xs">
+                          <tbody className="divide-y divide-slate-100 text-[11px]">
                             {weekPlans.length === 0 ? (
                               <tr>
                                 <td
                                   colSpan="4"
                                   className="py-6 px-3 text-center text-slate-400 italic"
                                 >
-                                  Belum ada agenda main di {week.label}.
+                                  Belum ada rencana main di {week.label}.
                                 </td>
                               </tr>
                             ) : (
                               weekPlans.map((plan) => (
-                                <tr key={plan.id} className="hover:bg-rose-50/30">
-                                  <td className="py-2.5 px-3 text-[11px] font-medium text-slate-600 align-top">
+                                <tr key={plan.id}>
+                                  <td className="py-2.5 px-2.5 text-slate-600 font-medium align-top">
                                     {formatDayDateFull(plan.plannedDate)}
                                   </td>
-                                  <td className="py-2.5 px-3 align-top">
-                                    <div className="font-bold text-slate-900 leading-snug">
-                                      {plan.title}
-                                    </div>
-                                    <span className="text-[10px] font-semibold text-rose-600">
+                                  <td className="py-2.5 px-2.5 align-top">
+                                    <div className="font-bold text-slate-900">{plan.title}</div>
+                                    <span className="text-[10px] text-rose-600 font-semibold">
                                       {plan.category}
                                     </span>
                                   </td>
-                                  <td className="py-2.5 px-2.5 text-[11px] font-semibold text-slate-700 whitespace-nowrap align-top">
-                                    {plan.plannedTime ? `${plan.plannedTime} WIB` : '-'}
+                                  <td className="py-2.5 px-2.5 text-slate-700 font-medium align-top whitespace-nowrap">
+                                    {plan.plannedTime ? `${plan.plannedTime}` : '-'}
                                   </td>
-                                  <td className="py-2.5 px-3 text-right font-bold text-slate-900 whitespace-nowrap align-top">
+                                  <td className="py-2.5 px-2.5 text-right font-bold text-slate-900 align-top whitespace-nowrap">
                                     {formatRupiah(plan.estimatedCost)}
                                   </td>
                                 </tr>
@@ -2875,17 +3471,12 @@ export default function App() {
                         </table>
                       </div>
 
-                      <div className="bg-rose-50/80 px-4 py-2.5 border-t border-rose-100 flex items-center justify-between text-xs">
-                        <span className="font-bold text-rose-900">
-                          Total Estimasi {week.label}
-                        </span>
-                        <span className="font-extrabold text-rose-600">
-                          {formatRupiah(totalWeekEst)}
-                        </span>
+                      <div className="bg-rose-50/80 px-3.5 py-2.5 border-t border-rose-100 flex items-center justify-between text-xs font-bold">
+                        <span className="text-rose-900">Total Estimasi {week.label}:</span>
+                        <span className="text-rose-600">{formatRupiah(totalWeekEst)}</span>
                       </div>
                     </div>
 
-                    {/* Tombol Aksi Unduh Image & Cetak PDF */}
                     <div className="grid grid-cols-2 gap-2.5">
                       <button
                         type="button"
@@ -2894,7 +3485,7 @@ export default function App() {
                         className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition-colors"
                       >
                         <ImageIcon className="w-4 h-4" />
-                        <span>{isExportingImage ? 'Memproses...' : 'Simpan Image (PNG)'}</span>
+                        <span>{isExportingImage ? 'Memproses...' : 'Simpan Image'}</span>
                       </button>
 
                       <button
@@ -2903,24 +3494,183 @@ export default function App() {
                         className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-sm transition-colors"
                       >
                         <FileText className="w-4 h-4" />
-                        <span>Cetak / Simpan PDF</span>
+                        <span>Cetak / PDF</span>
                       </button>
                     </div>
 
-                    {/* Pratinjau Gambar PNG Siap Simpan (Khusus iOS / Long-Press Save) */}
                     {generatedImageUrl && (
                       <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2">
                         <div className="flex items-center justify-between">
                           <span className="text-[11px] font-bold text-slate-700">
-                            Hasil Gambar Siap Simpan
+                            Gambar Jadwal Siap Simpan
                           </span>
                           <span className="text-[10px] font-semibold text-rose-600">
-                            Tekan & tahan gambar → Simpan ke Foto
+                            Tekan & tahan → Simpan ke Foto
                           </span>
                         </div>
                         <img
                           src={generatedImageUrl}
                           alt={`Jadwal ${week.label}`}
+                          className="w-full rounded-xl border border-slate-200 shadow-xs"
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+            </div>
+          </div>
+        )}
+
+        {/* ====================================================================
+            MODAL 7: CETAK LAPORAN DEBET & KREDIT BULANAN SUAMI
+        ==================================================================== */}
+        {isHusbandPrintModalOpen && (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
+            <div className="bg-white w-full max-w-md rounded-3xl p-5 shadow-2xl max-h-[92vh] overflow-y-auto">
+              <div className="flex items-center justify-between mb-3">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-sky-600 block">
+                    Laporan Bulanan Suami
+                  </span>
+                  <h3 className="text-base font-bold text-slate-900">
+                    Monitoring Debet & Kredit
+                  </h3>
+                </div>
+                <button
+                  onClick={() => {
+                    setHusbandLedgerImageUrl(null);
+                    setIsHusbandPrintModalOpen(false);
+                  }}
+                  className="p-1.5 text-slate-400 hover:text-slate-700 rounded-full"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {(() => {
+                const monthLabel =
+                  AVAILABLE_MONTHS.find((m) => m.value === currentMonth)?.label || currentMonth;
+                return (
+                  <div className="space-y-4">
+                    <div className="border border-sky-200 rounded-2xl overflow-hidden bg-white shadow-xs">
+                      <div className="bg-gradient-to-r from-sky-600 to-blue-600 px-4 py-3 text-white">
+                        <div className="flex items-center justify-between">
+                          <h4 className="text-sm font-bold">Debet & Kredit Suami</h4>
+                          <span className="text-[10px] bg-white/20 px-2 py-0.5 rounded-full font-medium">
+                            {monthLabel}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-sky-100 mt-0.5">
+                          Rekap Pendapatan & Pengeluaran Pribadi
+                        </p>
+                      </div>
+
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left border-collapse">
+                          <thead>
+                            <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                              <th className="py-2 px-2.5">Tgl</th>
+                              <th className="py-2 px-2.5">Keterangan</th>
+                              <th className="py-2 px-2.5 text-right">Debet</th>
+                              <th className="py-2 px-2.5 text-right">Kredit</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100 text-[11px]">
+                            {husbandLedgerEntries.length === 0 ? (
+                              <tr>
+                                <td
+                                  colSpan="4"
+                                  className="py-6 px-3 text-center text-slate-400 italic"
+                                >
+                                  Belum ada transaksi pada {monthLabel}.
+                                </td>
+                              </tr>
+                            ) : (
+                              husbandLedgerEntries.map((entry) => (
+                                <tr key={`${entry.txType}-${entry.id}`}>
+                                  <td className="py-2 px-2.5 text-slate-600 whitespace-nowrap">
+                                    {formatDateShort(entry.date)}
+                                  </td>
+                                  <td className="py-2 px-2.5">
+                                    <div className="font-bold text-slate-900">{entry.title}</div>
+                                    <span
+                                      className={`text-[10px] font-semibold ${
+                                        entry.txType === 'debit'
+                                          ? 'text-emerald-600'
+                                          : 'text-sky-600'
+                                      }`}
+                                    >
+                                      {entry.txType === 'debit' ? 'Pendapatan' : entry.category}
+                                    </span>
+                                  </td>
+                                  <td className="py-2 px-2.5 text-right font-bold text-emerald-600 whitespace-nowrap">
+                                    {entry.txType === 'debit' ? formatRupiah(entry.amount) : '-'}
+                                  </td>
+                                  <td className="py-2 px-2.5 text-right font-bold text-rose-600 whitespace-nowrap">
+                                    {entry.txType === 'credit' ? formatRupiah(entry.amount) : '-'}
+                                  </td>
+                                </tr>
+                              ))
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      <div className="bg-sky-50/90 px-3.5 py-2.5 border-t border-sky-100 space-y-1 text-xs">
+                        <div className="flex justify-between text-[11px]">
+                          <span className="text-emerald-700 font-semibold">Total Debet:</span>
+                          <span className="text-emerald-700 font-bold">
+                            {formatRupiah(totalHusbandIncome)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between text-[11px]">
+                          <span className="text-rose-700 font-semibold">Total Kredit:</span>
+                          <span className="text-rose-700 font-bold">
+                            {formatRupiah(totalHusbandExpense)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between pt-1 border-t border-sky-200/70 font-extrabold text-slate-900">
+                          <span>Sisa Saldo:</span>
+                          <span>{formatRupiah(husbandBalance)}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        disabled={isExportingHusbandImg}
+                        onClick={handleDownloadHusbandLedgerImage}
+                        className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 text-xs font-semibold text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-xl transition-colors"
+                      >
+                        <ImageIcon className="w-4 h-4" />
+                        <span>{isExportingHusbandImg ? 'Memproses...' : 'Simpan Image'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handlePrintHusbandLedgerPDF}
+                        className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 text-xs font-semibold text-white bg-sky-600 hover:bg-sky-700 rounded-xl shadow-sm transition-colors"
+                      >
+                        <FileText className="w-4 h-4" />
+                        <span>Cetak / PDF</span>
+                      </button>
+                    </div>
+
+                    {husbandLedgerImageUrl && (
+                      <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-bold text-slate-700">
+                            Gambar Laporan Siap Simpan
+                          </span>
+                          <span className="text-[10px] font-semibold text-sky-600">
+                            Tekan & tahan → Simpan ke Foto
+                          </span>
+                        </div>
+                        <img
+                          src={husbandLedgerImageUrl}
+                          alt="Laporan Debet Kredit Suami"
                           className="w-full rounded-xl border border-slate-200 shadow-xs"
                         />
                       </div>
