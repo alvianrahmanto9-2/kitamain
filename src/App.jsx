@@ -266,6 +266,7 @@ const INITIAL_STATE = {
 const HUSBAND_CATEGORIES = [
   'Makan & Minum',
   'Transportasi',
+  'Nafkah Istri',
   'Tabungan',
   'Lainnya',
 ];
@@ -2645,7 +2646,7 @@ export default function App() {
                     type="number"
                     required
                     min="1"
-                    step="500"
+                    step="1"
                     value={husbandForm.amount}
                     onChange={(e) => setHusbandForm({ ...husbandForm, amount: e.target.value })}
                     placeholder="Nominal (Rp)"
@@ -2848,7 +2849,7 @@ export default function App() {
                     type="number"
                     required
                     min="0"
-                    step="10000"
+                    step="1"
                     value={budgetInput}
                     onChange={(e) => setBudgetInput(e.target.value)}
                     placeholder="Contoh: 1500000"
@@ -2957,7 +2958,7 @@ export default function App() {
                     <input
                       type="number"
                       min="0"
-                      step="5000"
+                      step="1"
                       value={newPlanForm.estimatedCost}
                       onChange={(e) =>
                         setNewPlanForm({ ...newPlanForm, estimatedCost: e.target.value })
@@ -3106,7 +3107,7 @@ export default function App() {
                       type="number"
                       required
                       min="0"
-                      step="1000"
+                      step="1"
                       value={realizeModal.actualCost}
                       onChange={(e) =>
                         setRealizeModal({ ...realizeModal, actualCost: e.target.value })
@@ -3249,7 +3250,7 @@ export default function App() {
                     <input
                       type="number"
                       min="0"
-                      step="5000"
+                      step="1"
                       value={newWishlistForm.estimatedCost}
                       onChange={(e) =>
                         setNewWishlistForm({ ...newWishlistForm, estimatedCost: e.target.value })
