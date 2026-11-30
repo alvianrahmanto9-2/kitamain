@@ -1934,8 +1934,16 @@ export default function App() {
         {/* ====================================================================
             TOP STICKY HEADER & BUDGET MONITORING WIDGET
         ==================================================================== */}
-        <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-rose-100 px-4 pt-3 pb-3.5 shadow-sm">
-          <div className="flex items-center justify-between mb-3">
+        <header
+          className={`sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-rose-100 px-4 pt-3 ${
+            activeTab === 'plans' || activeTab === 'expenses' ? 'pb-3.5' : 'pb-3'
+          } shadow-sm`}
+        >
+          <div
+            className={`flex items-center justify-between ${
+              activeTab === 'plans' || activeTab === 'expenses' ? 'mb-3' : 'mb-0'
+            }`}
+          >
             <div className="flex items-center gap-2">
               <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-rose-500 to-pink-600 flex items-center justify-center text-white shadow-sm">
                 <Heart className="w-4 h-4 fill-white" />
@@ -1991,120 +1999,163 @@ export default function App() {
             </div>
           </div>
 
-          <div className="bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 rounded-2xl p-3.5 text-white shadow-md">
-            <div className="flex items-center justify-between mb-2.5 pb-2 border-b border-white/10">
-              <div>
-                <span className="text-[10px] uppercase tracking-wider text-slate-400 block">
-                  Total Anggaran Bulan Ini
-                </span>
-                <span className="text-base font-extrabold text-white">
-                  {formatRupiah(monthlyBudget)}
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${budgetStatus.badgeBg}`}>
-                  {budgetStatus.label} ({usagePercentage}%)
-                </span>
-                <button
-                  onClick={handleOpenBudgetModal}
-                  className="inline-flex items-center gap-1 text-[11px] bg-white/10 hover:bg-white/20 text-white px-2.5 py-1 rounded-lg transition-colors"
-                >
-                  <Edit3 className="w-3 h-3" />
-                  Edit
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2.5">
-              {/* Kartu 1: Anggaran vs Rencana Main */}
-              <div className="bg-white/5 border border-white/10 rounded-xl p-2.5 flex flex-col justify-between">
+          {(activeTab === 'plans' || activeTab === 'expenses') && (
+            <div className="bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 rounded-2xl p-3.5 text-white shadow-md">
+              <div className="flex items-center justify-between mb-2.5 pb-2 border-b border-white/10">
                 <div>
-                  <div className="flex items-center justify-between gap-1 mb-1">
-                    <span className="text-[10px] font-semibold text-amber-200/90">
-                      Sisa vs Rencana
-                    </span>
-                    <span className="text-[10px] font-bold text-slate-300">
-                      {planUsagePercentage}%
-                    </span>
-                  </div>
-                  <div
-                    className={`text-sm sm:text-base font-extrabold tracking-tight mb-1.5 ${
-                      remainingPlanBudget < 0 ? 'text-rose-400' : 'text-amber-300'
-                    }`}
-                  >
-                    {formatRupiah(remainingPlanBudget)}
-                  </div>
+                  <span className="text-[10px] uppercase tracking-wider text-slate-400 block">
+                    Total Anggaran Bulan Ini
+                  </span>
+                  <span className="text-base font-extrabold text-white">
+                    {formatRupiah(monthlyBudget)}
+                  </span>
                 </div>
+                <div className="flex items-center gap-1.5">
+                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${budgetStatus.badgeBg}`}>
+                    {budgetStatus.label} ({usagePercentage}%)
+                  </span>
+                  <button
+                    onClick={handleOpenBudgetModal}
+                    className="inline-flex items-center gap-1 text-[11px] bg-white/10 hover:bg-white/20 text-white px-2.5 py-1 rounded-lg transition-colors"
+                  >
+                    <Edit3 className="w-3 h-3" />
+                    Edit
+                  </button>
+                </div>
+              </div>
 
-                <div>
-                  <div className="w-full h-1.5 bg-slate-700 rounded-full overflow-hidden mb-1.5">
+              <div className="grid grid-cols-2 gap-2.5">
+                {/* Kartu 1: Anggaran vs Rencana Main */}
+                <div className="bg-white/5 border border-white/10 rounded-xl p-2.5 flex flex-col justify-between">
+                  <div>
+                    <div className="flex items-center justify-between gap-1 mb-1">
+                      <span className="text-[10px] font-semibold text-amber-200/90">
+                        Sisa vs Rencana
+                      </span>
+                      <span className="text-[10px] font-bold text-slate-300">
+                        {planUsagePercentage}%
+                      </span>
+                    </div>
                     <div
-                      className={`h-full transition-all duration-500 rounded-full ${
-                        planUsagePercentage > 100
-                          ? 'bg-rose-500'
-                          : planUsagePercentage >= 80
-                          ? 'bg-amber-400'
-                          : 'bg-sky-400'
+                      className={`text-sm sm:text-base font-extrabold tracking-tight mb-1.5 ${
+                        remainingPlanBudget < 0 ? 'text-rose-400' : 'text-amber-300'
                       }`}
-                      style={{ width: `${Math.min(100, Math.max(0, planUsagePercentage))}%` }}
-                    />
+                    >
+                      {formatRupiah(remainingPlanBudget)}
+                    </div>
                   </div>
-                  <div className="flex items-center justify-between text-[10px] text-slate-400">
-                    <span>Terencana:</span>
-                    <span className="font-semibold text-slate-200">
-                      {formatRupiah(totalEstimatedPlan)}
-                    </span>
+
+                  <div>
+                    <div className="w-full h-1.5 bg-slate-700 rounded-full overflow-hidden mb-1.5">
+                      <div
+                        className={`h-full transition-all duration-500 rounded-full ${
+                          planUsagePercentage > 100
+                            ? 'bg-rose-500'
+                            : planUsagePercentage >= 80
+                            ? 'bg-amber-400'
+                            : 'bg-sky-400'
+                        }`}
+                        style={{ width: `${Math.min(100, Math.max(0, planUsagePercentage))}%` }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between text-[10px] text-slate-400">
+                      <span>Terencana:</span>
+                      <span className="font-semibold text-slate-200">
+                        {formatRupiah(totalEstimatedPlan)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Kartu 2: Anggaran vs Pengeluaran Riil */}
+                <div className="bg-white/5 border border-white/10 rounded-xl p-2.5 flex flex-col justify-between">
+                  <div>
+                    <div className="flex items-center justify-between gap-1 mb-1">
+                      <span className="text-[10px] font-semibold text-emerald-200/90">
+                        Sisa vs Riil
+                      </span>
+                      <span className="text-[10px] font-bold text-slate-300">
+                        {usagePercentage}%
+                      </span>
+                    </div>
+                    <div
+                      className={`text-sm sm:text-base font-extrabold tracking-tight mb-1.5 ${
+                        remainingSafeBudget < 0 ? 'text-rose-400' : 'text-emerald-300'
+                      }`}
+                    >
+                      {formatRupiah(remainingSafeBudget)}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="w-full h-1.5 bg-slate-700 rounded-full overflow-hidden mb-1.5">
+                      <div
+                        className={`h-full transition-all duration-500 rounded-full ${budgetStatus.barColor}`}
+                        style={{ width: `${Math.min(100, Math.max(0, usagePercentage))}%` }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between text-[10px] text-slate-400">
+                      <span>Terpakai:</span>
+                      <span className="font-semibold text-slate-200">
+                        {formatRupiah(totalActualExpense)}
+                      </span>
+                    </div>
                   </div>
                 </div>
               </div>
 
-              {/* Kartu 2: Anggaran vs Pengeluaran Riil */}
-              <div className="bg-white/5 border border-white/10 rounded-xl p-2.5 flex flex-col justify-between">
+              {isPlanOverBudget && (
+                <div className="mt-2.5 bg-amber-500/20 border border-amber-400/40 rounded-xl px-2.5 py-1.5 flex items-center gap-2 text-[11px] text-amber-200">
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <span>
+                    Total estimasi rencana ({formatRupiah(totalEstimatedPlan)}) melebihi anggaran sebesar{' '}
+                    <strong>{formatRupiah(Math.abs(remainingPlanBudget))}</strong>!
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeTab === 'husband' && (
+            <div className="mt-3 bg-gradient-to-br from-sky-700 via-blue-700 to-slate-900 rounded-2xl p-3 text-white shadow-sm space-y-2">
+              <div className="flex items-center justify-between border-b border-white/15 pb-1.5">
                 <div>
-                  <div className="flex items-center justify-between gap-1 mb-1">
-                    <span className="text-[10px] font-semibold text-emerald-200/90">
-                      Sisa vs Riil
-                    </span>
-                    <span className="text-[10px] font-bold text-slate-300">
-                      {usagePercentage}%
-                    </span>
-                  </div>
-                  <div
-                    className={`text-sm sm:text-base font-extrabold tracking-tight mb-1.5 ${
-                      remainingSafeBudget < 0 ? 'text-rose-400' : 'text-emerald-300'
+                  <span className="text-[10px] uppercase tracking-wider text-sky-200 block">
+                    Sisa Saldo Bulan Ini
+                  </span>
+                  <span
+                    className={`text-base font-extrabold tracking-tight ${
+                      husbandBalance < 0 ? 'text-rose-300' : 'text-white'
                     }`}
                   >
-                    {formatRupiah(remainingSafeBudget)}
-                  </div>
+                    {formatRupiah(husbandBalance)}
+                  </span>
                 </div>
+                <span className="text-[10px] font-semibold bg-white/15 px-2.5 py-1 rounded-full">
+                  {AVAILABLE_MONTHS.find((m) => m.value === currentMonth)?.label}
+                </span>
+              </div>
 
-                <div>
-                  <div className="w-full h-1.5 bg-slate-700 rounded-full overflow-hidden mb-1.5">
-                    <div
-                      className={`h-full transition-all duration-500 rounded-full ${budgetStatus.barColor}`}
-                      style={{ width: `${Math.min(100, Math.max(0, usagePercentage))}%` }}
-                    />
-                  </div>
-                  <div className="flex items-center justify-between text-[10px] text-slate-400">
-                    <span>Terpakai:</span>
-                    <span className="font-semibold text-slate-200">
-                      {formatRupiah(totalActualExpense)}
-                    </span>
-                  </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="bg-white/10 rounded-xl px-2.5 py-1.5">
+                  <span className="text-[10px] text-emerald-200 block">
+                    Pendapatan (Debet)
+                  </span>
+                  <span className="text-xs font-extrabold text-emerald-300">
+                    +{formatRupiah(totalHusbandIncome)}
+                  </span>
+                </div>
+                <div className="bg-white/10 rounded-xl px-2.5 py-1.5">
+                  <span className="text-[10px] text-rose-200 block">
+                    Pengeluaran (Kredit)
+                  </span>
+                  <span className="text-xs font-extrabold text-rose-300">
+                    -{formatRupiah(totalHusbandExpense)}
+                  </span>
                 </div>
               </div>
             </div>
-
-            {isPlanOverBudget && (
-              <div className="mt-2.5 bg-amber-500/20 border border-amber-400/40 rounded-xl px-2.5 py-1.5 flex items-center gap-2 text-[11px] text-amber-200">
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                <span>
-                  Total estimasi rencana ({formatRupiah(totalEstimatedPlan)}) melebihi anggaran sebesar{' '}
-                  <strong>{formatRupiah(Math.abs(remainingPlanBudget))}</strong>!
-                </span>
-              </div>
-            )}
-          </div>
+          )}
         </header>
 
         {/* ====================================================================
@@ -2547,46 +2598,6 @@ export default function App() {
                 </button>
               </div>
 
-              {/* Monitoring Mini Pendapatan (Debet) vs Pengeluaran (Kredit) */}
-              <div className="bg-gradient-to-br from-sky-700 via-blue-700 to-slate-900 rounded-2xl p-3.5 text-white shadow-sm space-y-2.5">
-                <div className="flex items-center justify-between border-b border-white/15 pb-2">
-                  <div>
-                    <span className="text-[10px] uppercase tracking-wider text-sky-200 block">
-                      Sisa Saldo Bulan Ini
-                    </span>
-                    <span
-                      className={`text-lg font-extrabold tracking-tight ${
-                        husbandBalance < 0 ? 'text-rose-300' : 'text-white'
-                      }`}
-                    >
-                      {formatRupiah(husbandBalance)}
-                    </span>
-                  </div>
-                  <span className="text-[10px] font-semibold bg-white/15 px-2.5 py-1 rounded-full">
-                    {AVAILABLE_MONTHS.find((m) => m.value === currentMonth)?.label}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="bg-white/10 rounded-xl px-2.5 py-2">
-                    <span className="text-[10px] text-emerald-200 block">
-                      Pendapatan (Debet)
-                    </span>
-                    <span className="text-xs font-extrabold text-emerald-300">
-                      +{formatRupiah(totalHusbandIncome)}
-                    </span>
-                  </div>
-                  <div className="bg-white/10 rounded-xl px-2.5 py-2">
-                    <span className="text-[10px] text-rose-200 block">
-                      Pengeluaran (Kredit)
-                    </span>
-                    <span className="text-xs font-extrabold text-rose-300">
-                      -{formatRupiah(totalHusbandExpense)}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
               {/* Form Input Cepat (Toggle Pengeluaran / Pendapatan) */}
               <form
                 onSubmit={handleAddHusbandTransaction}
@@ -2773,18 +2784,6 @@ export default function App() {
           </button>
 
           <button
-            onClick={() => setActiveTab('wishlist')}
-            className={`flex flex-col items-center justify-center py-1.5 rounded-2xl transition-colors ${
-              activeTab === 'wishlist'
-                ? 'bg-rose-50 text-rose-600 font-bold'
-                : 'text-slate-500 hover:bg-slate-50 font-medium'
-            }`}
-          >
-            <Heart className="w-4 h-4 mb-0.5" />
-            <span className="text-[10px]">Wishlist</span>
-          </button>
-
-          <button
             onClick={() => setActiveTab('husband')}
             className={`flex flex-col items-center justify-center py-1.5 rounded-2xl transition-colors ${
               activeTab === 'husband'
@@ -2794,6 +2793,18 @@ export default function App() {
           >
             <Receipt className="w-4 h-4 mb-0.5" />
             <span className="text-[10px]">Harian Suami</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('wishlist')}
+            className={`flex flex-col items-center justify-center py-1.5 rounded-2xl transition-colors ${
+              activeTab === 'wishlist'
+                ? 'bg-rose-50 text-rose-600 font-bold'
+                : 'text-slate-500 hover:bg-slate-50 font-medium'
+            }`}
+          >
+            <Heart className="w-4 h-4 mb-0.5" />
+            <span className="text-[10px]">Wishlist</span>
           </button>
         </nav>
 
