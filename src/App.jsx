@@ -275,7 +275,7 @@ const INITIAL_STATE = {
       id: 'hexp-2',
       monthYear: '2026-11',
       title: 'Isi Pertalite Motor',
-      category: 'Bensin & Parkir',
+      category: 'Transportasi',
       amount: 40000,
       date: '2026-11-29',
       notes: '',
@@ -366,6 +366,20 @@ const getWeekFromDateString = (dateStr) => {
   const day = Number(dateStr.split('-')[2]);
   if (!day || isNaN(day)) return 1;
   return Math.min(5, Math.ceil(day / 7));
+};
+
+const sortPlansChronologically = (plansList) => {
+  return [...plansList].sort((a, b) => {
+    const dateA = a.plannedDate || '9999-12-31';
+    const dateB = b.plannedDate || '9999-12-31';
+    if (dateA !== dateB) return dateA.localeCompare(dateB);
+
+    const timeA = a.plannedTime || '99:99';
+    const timeB = b.plannedTime || '99:99';
+    if (timeA !== timeB) return timeA.localeCompare(timeB);
+
+    return (a.createdAt || 0) - (b.createdAt || 0);
+  });
 };
 
 // ============================================================================
@@ -659,7 +673,9 @@ export default function App() {
       txType: 'credit',
     }));
     return [...debits, ...credits].sort((a, b) => {
-      if (a.date !== b.date) return a.date.localeCompare(b.date);
+      const dateA = a.date || '9999-12-31';
+      const dateB = b.date || '9999-12-31';
+      if (dateA !== dateB) return dateA.localeCompare(dateB);
       return (a.createdAt || 0) - (b.createdAt || 0);
     });
   }, [monthlyHusbandIncomes, monthlyHusbandExpenses]);
@@ -1922,7 +1938,9 @@ export default function App() {
 
     try {
       const week = exportModal.week;
-      const weekPlans = monthlyPlans.filter((p) => (p.weekNumber || 1) === week.id);
+      const weekPlans = sortPlansChronologically(
+        monthlyPlans.filter((p) => (p.weekNumber || 1) === week.id)
+      );
       const monthLabel =
         AVAILABLE_MONTHS.find((m) => m.value === currentMonth)?.label || currentMonth;
       const totalWeekEst = weekPlans.reduce(
@@ -2132,7 +2150,9 @@ export default function App() {
     }
 
     const week = exportModal.week;
-    const weekPlans = monthlyPlans.filter((p) => (p.weekNumber || 1) === week.id);
+    const weekPlans = sortPlansChronologically(
+      monthlyPlans.filter((p) => (p.weekNumber || 1) === week.id)
+    );
     const monthLabel =
       AVAILABLE_MONTHS.find((m) => m.value === currentMonth)?.label || currentMonth;
     const totalWeekEst = weekPlans.reduce(
@@ -2230,10 +2250,9 @@ export default function App() {
   return (
     <div className="min-h-screen bg-stone-100 flex justify-center font-sans text-slate-800 overflow-x-hidden">
       <style>{`
-        @media screen and (max-width: 768px) {
-          input, select, textarea {
-            font-size: 16px !important;
-          }
+        html, body, input, select, textarea, button {
+          touch-action: manipulation;
+          -webkit-text-size-adjust: 100%;
         }
       `}</style>
       <div className="w-full max-w-md bg-rose-50/30 min-h-screen flex flex-col shadow-2xl border-x border-rose-100 relative">
@@ -2287,7 +2306,7 @@ export default function App() {
                 aria-label="Pilih Bulan"
                 value={currentMonth}
                 onChange={(e) => setAppState((prev) => ({ ...prev, selectedMonth: e.target.value }))}
-                className="text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-rose-400 cursor-pointer"
+                className="text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200 rounded-lg px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-rose-400 cursor-pointer shrink-0"
               >
                 {AVAILABLE_MONTHS.map((m) => (
                   <option key={m.value} value={m.value}>
@@ -2503,7 +2522,9 @@ export default function App() {
 
               <div className="space-y-4">
                 {WEEKS.map((week) => {
-                  const weekPlans = monthlyPlans.filter((p) => (p.weekNumber || 1) === week.id);
+                  const weekPlans = sortPlansChronologically(
+                    monthlyPlans.filter((p) => (p.weekNumber || 1) === week.id)
+                  );
                   const weekSubtotal = weekPlans.reduce(
                     (sum, item) => sum + (Number(item.estimatedCost) || 0),
                     0
@@ -3038,14 +3059,14 @@ export default function App() {
                   />
                 </div>
 
-                <div className="grid grid-cols-12 gap-2">
+                <div className="grid grid-cols-2 gap-2">
                   {husbandTxType === 'expense' ? (
                     <select
                       value={husbandForm.category}
                       onChange={(e) =>
                         setHusbandForm({ ...husbandForm, category: e.target.value })
                       }
-                      className="col-span-5 px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-[11px] font-medium focus:outline-none focus:ring-2 focus:ring-sky-500"
+                      className="w-full px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-sky-500"
                     >
                       {HUSBAND_CATEGORIES.map((cat) => (
                         <option key={cat} value={cat}>
@@ -3054,7 +3075,7 @@ export default function App() {
                       ))}
                     </select>
                   ) : (
-                    <div className="col-span-5 px-2.5 py-2 bg-emerald-50 border border-emerald-200 rounded-xl text-[11px] font-semibold text-emerald-700 flex items-center justify-center">
+                    <div className="w-full px-2.5 py-2 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-semibold text-emerald-700 flex items-center justify-center">
                       Kas Masuk (Debet)
                     </div>
                   )}
@@ -3064,20 +3085,20 @@ export default function App() {
                     required
                     value={husbandForm.date}
                     onChange={(e) => setHusbandForm({ ...husbandForm, date: e.target.value })}
-                    className="col-span-4 px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-[11px] focus:outline-none focus:ring-2 focus:ring-sky-500"
+                    className="w-full px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-sky-500"
                   />
-
-                  <button
-                    type="submit"
-                    className={`col-span-3 text-white text-xs font-bold rounded-xl py-2 px-2 shadow-xs transition-colors ${
-                      husbandTxType === 'income'
-                        ? 'bg-emerald-600 hover:bg-emerald-700'
-                        : 'bg-sky-600 hover:bg-sky-700'
-                    }`}
-                  >
-                    Simpan
-                  </button>
                 </div>
+
+                <button
+                  type="submit"
+                  className={`w-full text-white text-xs font-bold rounded-xl py-2.5 px-3 shadow-xs transition-colors ${
+                    husbandTxType === 'income'
+                      ? 'bg-emerald-600 hover:bg-emerald-700'
+                      : 'bg-sky-600 hover:bg-sky-700'
+                  }`}
+                >
+                  Simpan Catatan
+                </button>
               </form>
 
               {/* Mutasi Debet & Kredit Bulan Ini */}
@@ -3878,7 +3899,9 @@ export default function App() {
 
               {(() => {
                 const week = exportModal.week;
-                const weekPlans = monthlyPlans.filter((p) => (p.weekNumber || 1) === week.id);
+                const weekPlans = sortPlansChronologically(
+                  monthlyPlans.filter((p) => (p.weekNumber || 1) === week.id)
+                );
                 const monthLabel =
                   AVAILABLE_MONTHS.find((m) => m.value === currentMonth)?.label || currentMonth;
                 const totalWeekEst = weekPlans.reduce(
