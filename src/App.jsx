@@ -2167,23 +2167,27 @@ export default function App() {
 
     const itemsText = weekPlans.map((plan, idx) => {
       const dateStr = formatDayDateFull(plan.plannedDate);
-      const timeStr = plan.plannedTime ? ` • ⏰ ${plan.plannedTime} WIB` : '';
-      const notesStr = plan.notes ? `\n   📝 _${plan.notes}_` : '';
-      return [
+      const lines = [
         `${idx + 1}. *${plan.title}* (${plan.category})`,
-        `   📅 ${dateStr}${timeStr}`,
-        `   💰 Estimasi: ${formatRupiah(plan.estimatedCost)}${notesStr}`,
-      ].join('\n');
+        `   📅 ${dateStr}`,
+      ];
+      if (plan.plannedTime) {
+        lines.push(`   ⏰ ${plan.plannedTime} WIB`);
+      }
+      lines.push(`   💰 Estimasi: ${formatRupiah(plan.estimatedCost)}`);
+      if (plan.notes) {
+        lines.push(`   📝 _${plan.notes}_`);
+      }
+      return lines.join('\n');
     });
 
     const footer = [
-      ``,
       `━━━━━━━━━━━━━━━━━━━━`,
       `💵 *Total Estimasi ${week.label}:* ${formatRupiah(totalWeekEst)}`,
       `❤️ _Disusun via KitaMain_`,
     ];
 
-    return [...header, ...itemsText, ...footer].join('\n');
+    return [...header, itemsText.join('\n\n'), '', ...footer].join('\n');
   };
 
   const handleCopyItineraryToClipboard = async (text) => {
