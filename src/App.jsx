@@ -84,6 +84,11 @@ try {
 const WORKSPACE_ID = getEnvVar('VITE_WORKSPACE_ID') || 'couple-kitamain-rahasia-01';
 const STORAGE_KEY = 'kitamain_app_state_v5';
 
+const getCurrentMonthKey = () => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+};
+
 const generateMonthsList = (startYear = 2026, endYear = 2028) => {
   const monthNames = [
     'Januari',
@@ -137,7 +142,7 @@ const PRIORITIES = [
 ];
 
 const INITIAL_STATE = {
-  selectedMonth: '2026-11',
+  selectedMonth: getCurrentMonthKey(),
   budgets: {
     '2026-10': 1500000,
     '2026-11': 1500000,
@@ -390,10 +395,11 @@ export default function App() {
   const isFirebaseReady = Boolean(db);
 
   const [appState, setAppState] = useState(() => {
+    const activeMonthKey = getCurrentMonthKey();
     if (isFirebaseReady) {
       return {
-        selectedMonth: '2026-11',
-        budgets: { '2026-11': 1500000 },
+        selectedMonth: activeMonthKey,
+        budgets: { [activeMonthKey]: 1500000 },
         plans: [],
         expenses: [],
         wishlists: [],
@@ -408,6 +414,7 @@ export default function App() {
         return {
           ...INITIAL_STATE,
           ...parsed,
+          selectedMonth: activeMonthKey,
           husbandExpenses: parsed.husbandExpenses || INITIAL_STATE.husbandExpenses,
           husbandIncomes: parsed.husbandIncomes || INITIAL_STATE.husbandIncomes,
         };
@@ -415,7 +422,7 @@ export default function App() {
     } catch (e) {
       console.error('Gagal memuat data dari localStorage:', e);
     }
-    return INITIAL_STATE;
+    return { ...INITIAL_STATE, selectedMonth: activeMonthKey };
   });
 
   const [isSyncing, setIsSyncing] = useState(isFirebaseReady);
@@ -500,15 +507,15 @@ export default function App() {
   // Modal Cetak Laporan Debet & Kredit Bulanan Suami
   const [isHusbandPrintModalOpen, setIsHusbandPrintModalOpen] = useState(false);
   const [isExportingHusbandImg, setIsExportingHusbandImg] = useState(false);
-  const [husbandLedgerImageUrl, setHusbandLedgerImageUrl] = useState(null);
-
-  // Modal Cetak Jadwal Mingguan (PDF / Image)
+  // Modal Cetak Jadwal Mingguan (Image PNG & Itinerary Teks WA)
   const [exportModal, setExportModal] = useState({
     isOpen: false,
     week: null,
   });
+  const [exportFormat, setExportFormat] = useState('image'); // 'image' | 'itinerary'
   const [isExportingImage, setIsExportingImage] = useState(false);
   const [generatedImageUrl, setGeneratedImageUrl] = useState(null);
+  const [copiedItinerary, setCopiedItinerary] = useState(false);
 
   // Custom Confirmation Dialog
   const [confirmDialog, setConfirmDialog] = useState({
@@ -2137,22 +2144,7 @@ export default function App() {
     }
   };
 
-  const handlePrintWeeklyPDF = () => {
-    if (!exportModal.week) return;
-    const isStandalone =
-      window.navigator.standalone === true ||
-      window.matchMedia('(display-mode: standalone)').matches;
-
-    // Pada mode Add to Home Screen iOS, window.open() diblokir sehingga gunakan window.print() langsung
-    if (isStandalone) {
-      window.print();
-      return;
-    }
-
-    const week = exportModal.week;
-    const weekPlans = sortPlansChronologically(
-      monthlyPlans.filter((p) => (p.weekNumber || 1) === week.id)
-    );
+  const buildWeeklyItineraryText = (week, weekPlans) => {
     const monthLabel =
       AVAILABLE_MONTHS.find((m) => m.value === currentMonth)?.label || currentMonth;
     const totalWeekEst = weekPlans.reduce(
@@ -2160,76 +2152,62 @@ export default function App() {
       0
     );
 
-    const rowsHtml =
-      weekPlans.length === 0
-        ? `<tr><td colspan="4" style="text-align:center;color:#94a3b8;padding:20px;">Belum ada agenda main terjadwal untuk ${week.label}.</td></tr>`
-        : weekPlans
-            .map(
-              (plan) => `
-          <tr>
-            <td>${formatDayDateFull(plan.plannedDate)}</td>
-            <td>
-              <strong>${plan.title}</strong><br/>
-              <span style="font-size:11px;color:#e11d48;">${plan.category}</span>
-            </td>
-            <td>${plan.plannedTime ? `${plan.plannedTime} WIB` : '-'}</td>
-            <td style="text-align:right;font-weight:700;">${formatRupiah(plan.estimatedCost)}</td>
-          </tr>`
-            )
-            .join('');
+    const header = [
+      `✨ *RENCANA QUALITY TIME — ${week.label.toUpperCase()}* ✨`,
+      `🗓️ Periode: ${monthLabel} (${week.rangeHint})`,
+      ``,
+    ];
 
-    const printWindow = window.open('', '_blank', 'width=800,height=650');
-    if (!printWindow) {
-      window.print();
-      return;
+    if (weekPlans.length === 0) {
+      return [
+        ...header,
+        `_Belum ada agenda main terjadwal untuk ${week.label}._`,
+      ].join('\n');
     }
 
-    printWindow.document.write(`
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <title>Jadwal ${week.label} - ${monthLabel} | KitaMain</title>
-          <style>
-            body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 32px; color: #1e293b; }
-            .header { background: #e11d48; color: #fff; padding: 20px 24px; border-radius: 14px; margin-bottom: 20px; }
-            .header h1 { margin: 0 0 4px 0; font-size: 20px; }
-            .header p { margin: 0; font-size: 13px; opacity: 0.9; }
-            table { width: 100%; border-collapse: collapse; margin-top: 10px; }
-            th { background: #f8fafc; text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: #475569; padding: 12px; border-bottom: 2px solid #e2e8f0; }
-            td { padding: 12px; border-bottom: 1px solid #f1f5f9; font-size: 13px; vertical-align: top; }
-            .total-box { margin-top: 18px; background: #fff1f2; border: 1px solid #fecdd3; padding: 14px 18px; border-radius: 12px; display: flex; justify-content: space-between; font-weight: 700; color: #881337; }
-            @media print { body { padding: 12px; } }
-          </style>
-        </head>
-        <body>
-          <div class="header">
-            <h1>KitaMain — Rencana Main ${week.label}</h1>
-            <p>${monthLabel} (${week.rangeHint}) • Quality Time Bareng</p>
-          </div>
-          <table>
-            <thead>
-              <tr>
-                <th style="width:26%;">Hari / Tanggal</th>
-                <th style="width:38%;">Agenda Main</th>
-                <th style="width:16%;">Jam</th>
-                <th style="width:20%;text-align:right;">Estimasi Biaya</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${rowsHtml}
-            </tbody>
-          </table>
-          <div class="total-box">
-            <span>Total Estimasi ${week.label}</span>
-            <span style="color:#e11d48;">${formatRupiah(totalWeekEst)}</span>
-          </div>
-          <script>
-            window.onload = function() { window.print(); };
-          </script>
-        </body>
-      </html>
-    `);
-    printWindow.document.close();
+    const itemsText = weekPlans.map((plan, idx) => {
+      const dateStr = formatDayDateFull(plan.plannedDate);
+      const timeStr = plan.plannedTime ? ` • ⏰ ${plan.plannedTime} WIB` : '';
+      const notesStr = plan.notes ? `\n   📝 _${plan.notes}_` : '';
+      return [
+        `${idx + 1}. *${plan.title}* (${plan.category})`,
+        `   📅 ${dateStr}${timeStr}`,
+        `   💰 Estimasi: ${formatRupiah(plan.estimatedCost)}${notesStr}`,
+      ].join('\n');
+    });
+
+    const footer = [
+      ``,
+      `━━━━━━━━━━━━━━━━━━━━`,
+      `💵 *Total Estimasi ${week.label}:* ${formatRupiah(totalWeekEst)}`,
+      `❤️ _Disusun via KitaMain_`,
+    ];
+
+    return [...header, ...itemsText, ...footer].join('\n');
+  };
+
+  const handleCopyItineraryToClipboard = async (text) => {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const textArea = document.createElement('textarea');
+        textArea.value = text;
+        textArea.style.position = 'fixed';
+        textArea.style.opacity = '0';
+        document.body.appendChild(textArea);
+        textArea.focus();
+        textArea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textArea);
+      }
+      setCopiedItinerary(true);
+      showToast('Teks itinerary berhasil disalin! Siap paste ke WhatsApp.');
+      setTimeout(() => setCopiedItinerary(false), 2500);
+    } catch (err) {
+      console.error('Gagal menyalin itinerary:', err);
+      showToast('Gagal menyalin teks itinerary.', 'warning');
+    }
   };
 
   const renderCategoryBadge = (categoryId) => {
@@ -2248,20 +2226,25 @@ export default function App() {
   // ==========================================================================
 
   return (
-    <div className="min-h-screen bg-stone-100 flex justify-center font-sans text-slate-800 overflow-x-hidden">
+    <div className="h-dvh bg-stone-100 flex justify-center font-sans text-slate-800 overflow-hidden">
       <style>{`
+        html, body {
+          height: 100%;
+          overflow: hidden;
+          overscroll-behavior-y: none;
+        }
         html, body, input, select, textarea, button {
           touch-action: manipulation;
           -webkit-text-size-adjust: 100%;
         }
       `}</style>
-      <div className="w-full max-w-md bg-rose-50/30 min-h-screen flex flex-col shadow-2xl border-x border-rose-100 relative">
+      <div className="w-full max-w-md bg-rose-50/30 h-full flex flex-col shadow-2xl border-x border-rose-100 relative overflow-hidden">
         
         {/* ====================================================================
-            TOP STICKY HEADER & BUDGET MONITORING WIDGET
+            TOP FIXED HEADER & BUDGET MONITORING WIDGET
         ==================================================================== */}
         <header
-          className={`sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-rose-100 px-4 pt-3 ${
+          className={`shrink-0 z-30 bg-white/95 backdrop-blur-md border-b border-rose-100 px-4 pt-3 ${
             activeTab === 'plans' || activeTab === 'expenses' ? 'pb-3.5' : 'pb-3'
           } shadow-sm`}
         >
@@ -2487,7 +2470,7 @@ export default function App() {
         {/* ====================================================================
             MAIN SCROLLABLE CONTENT AREA
         ==================================================================== */}
-        <main className="flex-1 px-4 pt-4 pb-24 overflow-y-auto">
+        <main className="flex-1 min-h-0 px-4 pt-4 pb-24 overflow-y-auto overscroll-contain">
           
           {/* ------------------------------------------------------------------
               TAB 1: RENCANA RUTIN (WEEKLY BREAKDOWN: MINGGU 1 - 5 + JAM)
@@ -2554,9 +2537,11 @@ export default function App() {
                           <button
                             onClick={() => {
                               setGeneratedImageUrl(null);
+                              setCopiedItinerary(false);
+                              setExportFormat('image');
                               setExportModal({ isOpen: true, week });
                             }}
-                            title={`Cetak PDF / Image ${week.label}`}
+                            title={`Cetak Image PNG / Itinerary WA ${week.label}`}
                             className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 bg-white hover:bg-rose-50 hover:text-rose-600 border border-slate-200 px-2.5 py-1.5 rounded-xl transition-colors"
                           >
                             <Printer className="w-3.5 h-3.5 text-rose-500" />
@@ -2948,37 +2933,44 @@ export default function App() {
           ------------------------------------------------------------------ */}
           {activeTab === 'husband' && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-base font-bold text-slate-900">Harian Suami</h2>
-                  <p className="text-xs text-slate-500">
-                    Monitoring Debet & Kredit bulanan pribadi
-                  </p>
+              <div className="bg-white rounded-2xl p-3.5 border border-slate-200/80 shadow-xs space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-bold text-slate-900 leading-tight">
+                      Harian Suami
+                    </h2>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Monitoring Debet & Kredit pribadi
+                    </p>
+                  </div>
                 </div>
-                <div className="flex items-center gap-1.5">
+
+                <div className="grid grid-cols-2 gap-2 pt-0.5">
                   <button
+                    type="button"
                     onClick={handleCarryOverHusbandBalance}
                     title="Bawa sisa saldo bulan sebelumnya ke bulan ini"
-                    className="inline-flex items-center gap-1 text-xs font-semibold bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 px-2.5 py-2 rounded-xl shadow-xs transition-colors"
+                    className="inline-flex items-center justify-center gap-1.5 text-xs font-semibold bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 py-2 px-3 rounded-xl transition-colors"
                   >
-                    <Copy className="w-3.5 h-3.5" />
-                    <span>Bawa Saldo</span>
+                    <Copy className="w-3.5 h-3.5 shrink-0" />
+                    <span>Bawa Saldo Lalu</span>
                   </button>
                   <button
+                    type="button"
                     onClick={() => {
                       setHusbandLedgerImageUrl(null);
                       setIsHusbandPrintModalOpen(true);
                     }}
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold bg-white hover:bg-sky-50 text-sky-700 border border-sky-200 px-2.5 py-2 rounded-xl shadow-xs transition-colors"
+                    className="inline-flex items-center justify-center gap-1.5 text-xs font-semibold bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 py-2 px-3 rounded-xl transition-colors"
                   >
-                    <Printer className="w-3.5 h-3.5" />
-                    <span>Cetak</span>
+                    <Printer className="w-3.5 h-3.5 shrink-0" />
+                    <span>Cetak Laporan</span>
                   </button>
                 </div>
               </div>
 
               {husbandCategorySummary.length > 0 && (
-                <div className="bg-white rounded-2xl p-3 border border-sky-100 shadow-xs space-y-2">
+                <div className="bg-white rounded-2xl p-3.5 border border-sky-100 shadow-xs space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-bold text-slate-700">
                       Proporsi Pengeluaran Suami
@@ -3003,13 +2995,13 @@ export default function App() {
               {/* Form Input Cepat (Toggle Pengeluaran / Pendapatan) */}
               <form
                 onSubmit={handleAddHusbandTransaction}
-                className="bg-white rounded-2xl p-3.5 border border-slate-200/80 shadow-xs space-y-2.5"
+                className="bg-white rounded-2xl p-3.5 border border-slate-200/80 shadow-xs space-y-3"
               >
                 <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl">
                   <button
                     type="button"
                     onClick={() => setHusbandTxType('expense')}
-                    className={`py-1.5 text-xs font-bold rounded-lg transition-colors ${
+                    className={`py-2 text-xs font-bold rounded-lg transition-colors ${
                       husbandTxType === 'expense'
                         ? 'bg-rose-600 text-white shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
@@ -3020,7 +3012,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setHusbandTxType('income')}
-                    className={`py-1.5 text-xs font-bold rounded-lg transition-colors ${
+                    className={`py-2 text-xs font-bold rounded-lg transition-colors ${
                       husbandTxType === 'income'
                         ? 'bg-emerald-600 text-white shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
@@ -3030,7 +3022,10 @@ export default function App() {
                   </button>
                 </div>
 
-                <div className="grid grid-cols-5 gap-2">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    {husbandTxType === 'income' ? 'Sumber Pendapatan' : 'Keterangan Pengeluaran'}
+                  </label>
                   <input
                     type="text"
                     required
@@ -3038,11 +3033,17 @@ export default function App() {
                     onChange={(e) => setHusbandForm({ ...husbandForm, title: e.target.value })}
                     placeholder={
                       husbandTxType === 'income'
-                        ? 'Sumber pendapatan (misal: Gaji, Bonus)'
-                        : 'Pengeluaran (misal: Kopi, Bensin)'
+                        ? 'Contoh: Gaji Bulanan, Bonus, Sisa Proyek'
+                        : 'Contoh: Kopi Pagi, Pertalite, Makan Siang'
                     }
-                    className="col-span-3 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-sky-500"
+                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-sky-500"
                   />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                    Nominal (Rp)
+                  </label>
                   <input
                     type="text"
                     inputMode="numeric"
@@ -3054,39 +3055,49 @@ export default function App() {
                         amount: formatThousandsInput(e.target.value),
                       })
                     }
-                    placeholder="Nominal (Rp)"
-                    className="col-span-2 px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold focus:outline-none focus:ring-2 focus:ring-sky-500"
+                    placeholder="Contoh: 50.000"
+                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold focus:outline-none focus:ring-2 focus:ring-sky-500"
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-2">
-                  {husbandTxType === 'expense' ? (
-                    <select
-                      value={husbandForm.category}
-                      onChange={(e) =>
-                        setHusbandForm({ ...husbandForm, category: e.target.value })
-                      }
-                      className="w-full px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-sky-500"
-                    >
-                      {HUSBAND_CATEGORIES.map((cat) => (
-                        <option key={cat} value={cat}>
-                          {cat}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <div className="w-full px-2.5 py-2 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-semibold text-emerald-700 flex items-center justify-center">
-                      Kas Masuk (Debet)
-                    </div>
-                  )}
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Kategori
+                    </label>
+                    {husbandTxType === 'expense' ? (
+                      <select
+                        value={husbandForm.category}
+                        onChange={(e) =>
+                          setHusbandForm({ ...husbandForm, category: e.target.value })
+                        }
+                        className="w-full px-2.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-sky-500"
+                      >
+                        {HUSBAND_CATEGORIES.map((cat) => (
+                          <option key={cat} value={cat}>
+                            {cat}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <div className="w-full px-2.5 py-2.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-semibold text-emerald-700 text-center">
+                        Kas Masuk (Debet)
+                      </div>
+                    )}
+                  </div>
 
-                  <input
-                    type="date"
-                    required
-                    value={husbandForm.date}
-                    onChange={(e) => setHusbandForm({ ...husbandForm, date: e.target.value })}
-                    className="w-full px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-sky-500"
-                  />
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                      Tanggal
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={husbandForm.date}
+                      onChange={(e) => setHusbandForm({ ...husbandForm, date: e.target.value })}
+                      className="w-full px-2.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-sky-500"
+                    />
+                  </div>
                 </div>
 
                 <button
@@ -3169,710 +3180,7 @@ export default function App() {
         </main>
 
         {/* ====================================================================
-            BOTTOM NAVIGATION BAR (4 MENU UTAMA)
-        ==================================================================== */}
-        <nav className="fixed bottom-0 w-full max-w-md bg-white/95 backdrop-blur-md border-t border-rose-100 px-2 py-2 flex items-center justify-around z-30 shadow-[0_-4px_20px_rgba(0,0,0,0.04)]">
-          <button
-            onClick={() => setActiveTab('plans')}
-            className={`flex flex-col items-center gap-1 py-1.5 px-3 rounded-2xl transition-all ${
-              activeTab === 'plans'
-                ? 'text-rose-600 bg-rose-50 font-bold'
-                : 'text-slate-400 hover:text-slate-600 font-medium'
-            }`}
-          >
-            <Calendar className="w-5 h-5" />
-            <span className="text-[10px]">Rencana</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('expenses')}
-            className={`flex flex-col items-center gap-1 py-1.5 px-3 rounded-2xl transition-all ${
-              activeTab === 'expenses'
-                ? 'text-rose-600 bg-rose-50 font-bold'
-                : 'text-slate-400 hover:text-slate-600 font-medium'
-            }`}
-          >
-            <Wallet className="w-5 h-5" />
-            <span className="text-[10px]">Riil Main</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('husband')}
-            className={`flex flex-col items-center gap-1 py-1.5 px-3 rounded-2xl transition-all ${
-              activeTab === 'husband'
-                ? 'text-sky-600 bg-sky-50 font-bold'
-                : 'text-slate-400 hover:text-slate-600 font-medium'
-            }`}
-          >
-            <User className="w-5 h-5" />
-            <span className="text-[10px]">Harian Suami</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('wishlist')}
-            className={`flex flex-col items-center gap-1 py-1.5 px-3 rounded-2xl transition-all ${
-              activeTab === 'wishlist'
-                ? 'text-rose-600 bg-rose-50 font-bold'
-                : 'text-slate-400 hover:text-slate-600 font-medium'
-            }`}
-          >
-            <Heart className="w-5 h-5" />
-            <span className="text-[10px]">Wishlist</span>
-          </button>
-        </nav>
-
-        {/* ====================================================================
-            TOAST NOTIFICATION
-        ==================================================================== */}
-        {toast && (
-          <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 w-max max-w-[90vw]">
-            <div
-              className={`px-4 py-2.5 rounded-2xl shadow-lg text-xs font-semibold flex items-center gap-2 border ${
-                toast.type === 'warning'
-                  ? 'bg-amber-900 text-amber-50 border-amber-700'
-                  : 'bg-slate-900 text-white border-slate-700'
-              }`}
-            >
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-              <span>{toast.message}</span>
-            </div>
-          </div>
-        )}
-
-        {/* ====================================================================
-            MODAL 1: EDIT ANGGARAN BULANAN
-        ==================================================================== */}
-        {isBudgetModalOpen && (
-          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
-            <div className="bg-white w-full max-w-md rounded-3xl p-5 shadow-2xl">
-              <div className="flex items-center justify-between mb-4">
-                <div>
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-rose-600 block">
-                    Pengaturan Anggaran
-                  </span>
-                  <h3 className="text-base font-bold text-slate-900">
-                    Budget {AVAILABLE_MONTHS.find((m) => m.value === currentMonth)?.label}
-                  </h3>
-                </div>
-                <button
-                  onClick={() => setIsBudgetModalOpen(false)}
-                  className="p-1.5 text-slate-400 hover:text-slate-700 rounded-full"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              <form onSubmit={handleSaveBudget} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Batas Maksimal Pengeluaran Main (Rp)
-                  </label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    required
-                    value={budgetInput}
-                    onChange={(e) => setBudgetInput(formatThousandsInput(e.target.value))}
-                    placeholder="Contoh: 1.500.000"
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold focus:outline-none focus:ring-2 focus:ring-rose-500"
-                  />
-                </div>
-
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setIsBudgetModalOpen(false)}
-                    className="flex-1 py-2.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl"
-                  >
-                    Batal
-                  </button>
-                  <button
-                    type="submit"
-                    className="flex-1 py-2.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-sm"
-                  >
-                    Simpan Anggaran
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
-
-        {/* ====================================================================
-            MODAL 2: TAMBAH / EDIT RENCANA RUTIN
-        ==================================================================== */}
-        {isPlanModalOpen && (
-          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
-            <div className="bg-white w-full max-w-md rounded-3xl p-5 shadow-2xl max-h-[90vh] overflow-y-auto">
-              <div className="flex items-center justify-between mb-4">
-                <div>
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-rose-600 block">
-                    {AVAILABLE_MONTHS.find((m) => m.value === currentMonth)?.label}
-                  </span>
-                  <h3 className="text-base font-bold text-slate-900">
-                    {editingPlanId ? 'Edit Rencana Main' : 'Tambah Rencana Main'}
-                  </h3>
-                </div>
-                <button
-                  onClick={() => {
-                    setIsPlanModalOpen(false);
-                    setEditingPlanId(null);
-                  }}
-                  className="p-1.5 text-slate-400 hover:text-slate-700 rounded-full"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              <form onSubmit={handleAddPlan} className="space-y-3.5">
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Pilih Minggu
-                    </label>
-                    <select
-                      value={newPlanForm.weekNumber}
-                      onChange={(e) =>
-                        setNewPlanForm({ ...newPlanForm, weekNumber: Number(e.target.value) })
-                      }
-                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-rose-500"
-                    >
-                      {WEEKS.map((w) => (
-                        <option key={w.id} value={w.id}>
-                          {w.label} ({w.rangeHint})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Kategori
-                    </label>
-                    <select
-                      value={newPlanForm.category}
-                      onChange={(e) => setNewPlanForm({ ...newPlanForm, category: e.target.value })}
-                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-rose-500"
-                    >
-                      {CATEGORIES.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Nama Kegiatan / Tujuan *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={newPlanForm.title}
-                    onChange={(e) => setNewPlanForm({ ...newPlanForm, title: e.target.value })}
-                    placeholder="Contoh: Ngopi Sore & Jalan Santai"
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
-                  />
-                </div>
-
-                <div className="grid grid-cols-3 gap-2.5">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Estimasi (Rp)
-                    </label>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      value={newPlanForm.estimatedCost}
-                      onChange={(e) =>
-                        setNewPlanForm({
-                          ...newPlanForm,
-                          estimatedCost: formatThousandsInput(e.target.value),
-                        })
-                      }
-                      placeholder="150.000"
-                      className="w-full px-2.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold focus:outline-none focus:ring-2 focus:ring-rose-500"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Tanggal
-                    </label>
-                    <input
-                      type="date"
-                      value={newPlanForm.plannedDate}
-                      onChange={(e) => {
-                        const dateVal = e.target.value;
-                        setNewPlanForm({
-                          ...newPlanForm,
-                          plannedDate: dateVal,
-                          weekNumber: dateVal ? getWeekFromDateString(dateVal) : newPlanForm.weekNumber,
-                        });
-                      }}
-                      className="w-full px-2 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Jam
-                    </label>
-                    <input
-                      type="time"
-                      value={newPlanForm.plannedTime}
-                      onChange={(e) =>
-                        setNewPlanForm({ ...newPlanForm, plannedTime: e.target.value })
-                      }
-                      className="w-full px-2 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Catatan Kecil (Opsional)
-                  </label>
-                  <input
-                    type="text"
-                    value={newPlanForm.notes}
-                    onChange={(e) => setNewPlanForm({ ...newPlanForm, notes: e.target.value })}
-                    placeholder="Contoh: Bawa jaket, berangkat habis maghrib"
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
-                  />
-                </div>
-
-                <div className="flex gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsPlanModalOpen(false);
-                      setEditingPlanId(null);
-                    }}
-                    className="flex-1 py-2.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl"
-                  >
-                    Batal
-                  </button>
-                  <button
-                    type="submit"
-                    className="flex-1 py-2.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-sm"
-                  >
-                    {editingPlanId ? 'Simpan Perubahan' : 'Simpan Rencana'}
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
-
-        {/* ====================================================================
-            MODAL 3: REALISASI RENCANA / PENGELUARAN DADAKAN / EDIT RIIL
-        ==================================================================== */}
-        {realizeModal.isOpen && (
-          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
-            <div className="bg-white w-full max-w-md rounded-3xl p-5 shadow-2xl max-h-[90vh] overflow-y-auto">
-              <div className="flex items-center justify-between mb-4">
-                <div>
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 block">
-                    {realizeModal.editingExpenseId
-                      ? 'Edit Transaksi Riil'
-                      : realizeModal.isSpontaneous
-                      ? 'Pengeluaran Spontan / Dadakan'
-                      : 'Realisasi Rencana Main'}
-                  </span>
-                  <h3 className="text-base font-bold text-slate-900">
-                    {realizeModal.editingExpenseId
-                      ? 'Edit Pengeluaran Riil'
-                      : 'Catat Pengeluaran Riil'}
-                  </h3>
-                </div>
-                <button
-                  onClick={() =>
-                    setRealizeModal((prev) => ({
-                      ...prev,
-                      isOpen: false,
-                      editingExpenseId: null,
-                    }))
-                  }
-                  className="p-1.5 text-slate-400 hover:text-slate-700 rounded-full"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              <form onSubmit={handleSaveExpense} className="space-y-3.5">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Nama Kegiatan / Transaksi *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={realizeModal.title}
-                    onChange={(e) => setRealizeModal({ ...realizeModal, title: e.target.value })}
-                    placeholder="Contoh: Jajan Gelato & Makan Malam"
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Kategori
-                    </label>
-                    <select
-                      value={realizeModal.category}
-                      onChange={(e) =>
-                        setRealizeModal({ ...realizeModal, category: e.target.value })
-                      }
-                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                    >
-                      {CATEGORIES.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Minggu ke-
-                    </label>
-                    <select
-                      value={realizeModal.weekNumber}
-                      onChange={(e) =>
-                        setRealizeModal({
-                          ...realizeModal,
-                          weekNumber: Number(e.target.value),
-                        })
-                      }
-                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                    >
-                      {WEEKS.map((w) => (
-                        <option key={w.id} value={w.id}>
-                          {w.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Biaya Riil (Rp) *
-                    </label>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      required
-                      value={realizeModal.actualCost}
-                      onChange={(e) =>
-                        setRealizeModal({
-                          ...realizeModal,
-                          actualCost: formatThousandsInput(e.target.value),
-                        })
-                      }
-                      placeholder="135.000"
-                      className="w-full px-3 py-2.5 bg-emerald-50/60 border border-emerald-200 rounded-xl text-xs font-extrabold text-emerald-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Tanggal Kejadian
-                    </label>
-                    <input
-                      type="date"
-                      required
-                      value={realizeModal.actualDate}
-                      onChange={(e) =>
-                        setRealizeModal({
-                          ...realizeModal,
-                          actualDate: e.target.value,
-                          weekNumber: getWeekFromDateString(e.target.value),
-                        })
-                      }
-                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Sumber Dana / Dibayar Oleh
-                  </label>
-                  <select
-                    value={realizeModal.paidBy}
-                    onChange={(e) => setRealizeModal({ ...realizeModal, paidBy: e.target.value })}
-                    className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                  >
-                    <option value="Rekening Bersama">Rekening Bersama</option>
-                    <option value="Suami">Suami</option>
-                    <option value="Istri">Istri</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Catatan Realisasi (Opsional)
-                  </label>
-                  <input
-                    type="text"
-                    value={realizeModal.notes}
-                    onChange={(e) => setRealizeModal({ ...realizeModal, notes: e.target.value })}
-                    placeholder="Contoh: Dapat diskon promo QRIS"
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                  />
-                </div>
-
-                <div className="flex gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setRealizeModal((prev) => ({
-                        ...prev,
-                        isOpen: false,
-                        editingExpenseId: null,
-                      }))
-                    }
-                    className="flex-1 py-2.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl"
-                  >
-                    Batal
-                  </button>
-                  <button
-                    type="submit"
-                    className="flex-1 py-2.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-sm"
-                  >
-                    {realizeModal.editingExpenseId ? 'Simpan Perubahan' : 'Simpan Pengeluaran'}
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
-
-        {/* ====================================================================
-            MODAL 4: TAMBAH WISHLIST BARU
-        ==================================================================== */}
-        {isWishlistModalOpen && (
-          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
-            <div className="bg-white w-full max-w-md rounded-3xl p-5 shadow-2xl max-h-[90vh] overflow-y-auto">
-              <div className="flex items-center justify-between mb-4">
-                <div>
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-rose-600 block">
-                    Ide Quality Time
-                  </span>
-                  <h3 className="text-base font-bold text-slate-900">Tambah ke Wishlist</h3>
-                </div>
-                <button
-                  onClick={() => setIsWishlistModalOpen(false)}
-                  className="p-1.5 text-slate-400 hover:text-slate-700 rounded-full"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              <form onSubmit={handleAddWishlist} className="space-y-3.5">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Nama Tempat / Aktivitas Impian *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={newWishlistForm.title}
-                    onChange={(e) =>
-                      setNewWishlistForm({ ...newWishlistForm, title: e.target.value })
-                    }
-                    placeholder="Contoh: Glamping Puncak atau Pottery Class"
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Kategori
-                    </label>
-                    <select
-                      value={newWishlistForm.category}
-                      onChange={(e) =>
-                        setNewWishlistForm({ ...newWishlistForm, category: e.target.value })
-                      }
-                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
-                    >
-                      {CATEGORIES.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      Prioritas
-                    </label>
-                    <select
-                      value={newWishlistForm.priority}
-                      onChange={(e) =>
-                        setNewWishlistForm({ ...newWishlistForm, priority: e.target.value })
-                      }
-                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
-                    >
-                      {PRIORITIES.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Perkiraan Biaya (Rp)
-                  </label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    value={newWishlistForm.estimatedCost}
-                    onChange={(e) =>
-                      setNewWishlistForm({
-                        ...newWishlistForm,
-                        estimatedCost: formatThousandsInput(e.target.value),
-                      })
-                    }
-                    placeholder="250.000"
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold focus:outline-none focus:ring-2 focus:ring-rose-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Link Referensi (IG / TikTok / Maps)
-                  </label>
-                  <input
-                    type="url"
-                    value={newWishlistForm.referenceLink}
-                    onChange={(e) =>
-                      setNewWishlistForm({ ...newWishlistForm, referenceLink: e.target.value })
-                    }
-                    placeholder="https://..."
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Catatan (Opsional)
-                  </label>
-                  <input
-                    type="text"
-                    value={newWishlistForm.notes}
-                    onChange={(e) =>
-                      setNewWishlistForm({ ...newWishlistForm, notes: e.target.value })
-                    }
-                    placeholder="Contoh: Enak datang pas sore hari"
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
-                  />
-                </div>
-
-                <div className="flex gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setIsWishlistModalOpen(false)}
-                    className="flex-1 py-2.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl"
-                  >
-                    Batal
-                  </button>
-                  <button
-                    type="submit"
-                    className="flex-1 py-2.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-sm"
-                  >
-                    Simpan ke Wishlist
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
-
-        {/* ====================================================================
-            MODAL 5: PROMOSI WISHLIST KE RENCANA MINGGUAN
-        ==================================================================== */}
-        {promoteModal.isOpen && promoteModal.wish && (
-          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
-            <div className="bg-white w-full max-w-md rounded-3xl p-5 shadow-2xl">
-              <div className="flex items-center justify-between mb-3">
-                <div>
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-rose-600 block">
-                    Jadwalkan Ide Wishlist
-                  </span>
-                  <h3 className="text-base font-bold text-slate-900">
-                    {promoteModal.wish.title}
-                  </h3>
-                </div>
-                <button
-                  onClick={() => setPromoteModal({ isOpen: false, wish: null, weekNumber: 1 })}
-                  className="p-1.5 text-slate-400 hover:text-slate-700 rounded-full"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              <form onSubmit={handleConfirmPromoteWishlist} className="space-y-4">
-                <p className="text-xs text-slate-600">
-                  Masukkan ke rencana{' '}
-                  <strong>{AVAILABLE_MONTHS.find((m) => m.value === currentMonth)?.label}</strong>{' '}
-                  pada minggu ke berapa?
-                </p>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Pilih Minggu Pelaksanaan
-                  </label>
-                  <select
-                    value={promoteModal.weekNumber}
-                    onChange={(e) =>
-                      setPromoteModal({ ...promoteModal, weekNumber: Number(e.target.value) })
-                    }
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-rose-500"
-                  >
-                    {WEEKS.map((w) => (
-                      <option key={w.id} value={w.id}>
-                        {w.label} ({w.rangeHint})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setPromoteModal({ isOpen: false, wish: null, weekNumber: 1 })}
-                    className="flex-1 py-2.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl"
-                  >
-                    Batal
-                  </button>
-                  <button
-                    type="submit"
-                    className="flex-1 py-2.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-sm"
-                  >
-                    Masukkan Rencana
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
-
-        {/* ====================================================================
-            MODAL 6: CETAK / EKSPOR JADWAL MINGGUAN (IMAGE PNG & PDF)
+            MODAL 6: CETAK / EKSPOR JADWAL MINGGUAN (IMAGE PNG & ITINERARY WA)
         ==================================================================== */}
         {exportModal.isOpen && exportModal.week && (
           <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
@@ -3880,20 +3188,49 @@ export default function App() {
               <div className="flex items-center justify-between mb-3">
                 <div>
                   <span className="text-[10px] font-bold uppercase tracking-wider text-rose-600 block">
-                    Pratinjau Jadwal Mingguan
+                    Cetak & Bagikan Jadwal
                   </span>
                   <h3 className="text-base font-bold text-slate-900">
-                    Cetak {exportModal.week.label}
+                    Jadwal {exportModal.week.label}
                   </h3>
                 </div>
                 <button
                   onClick={() => {
                     setGeneratedImageUrl(null);
+                    setCopiedItinerary(false);
                     setExportModal({ isOpen: false, week: null });
                   }}
                   className="p-1.5 text-slate-400 hover:text-slate-700 rounded-full"
                 >
                   <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Pilihan 2 Versi Cetak */}
+              <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl mb-4">
+                <button
+                  type="button"
+                  onClick={() => setExportFormat('image')}
+                  className={`py-2 px-2 text-xs font-bold rounded-lg transition-colors flex items-center justify-center gap-1.5 ${
+                    exportFormat === 'image'
+                      ? 'bg-white text-rose-600 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <ImageIcon className="w-3.5 h-3.5" />
+                  <span>Kartu Gambar (PNG)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setExportFormat('itinerary')}
+                  className={`py-2 px-2 text-xs font-bold rounded-lg transition-colors flex items-center justify-center gap-1.5 ${
+                    exportFormat === 'itinerary'
+                      ? 'bg-white text-emerald-700 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Itinerary Teks WA</span>
                 </button>
               </div>
 
@@ -3908,6 +3245,45 @@ export default function App() {
                   (sum, item) => sum + (Number(item.estimatedCost) || 0),
                   0
                 );
+                const itineraryText = buildWeeklyItineraryText(week, weekPlans);
+
+                if (exportFormat === 'itinerary') {
+                  return (
+                    <div className="space-y-3.5">
+                      <div className="bg-emerald-50/60 border border-emerald-200 rounded-2xl p-3.5 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-bold text-emerald-800">
+                            Pratinjau Poin Itinerary (Siap Copy ke WA)
+                          </span>
+                          <span className="text-[10px] text-emerald-600 font-medium">
+                            Urut Tgl & Jam
+                          </span>
+                        </div>
+                        <pre className="whitespace-pre-wrap font-sans text-xs text-slate-800 bg-white border border-emerald-100 rounded-xl p-3 leading-relaxed max-h-64 overflow-y-auto">
+                          {itineraryText}
+                        </pre>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => handleCopyItineraryToClipboard(itineraryText)}
+                        className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-sm transition-colors"
+                      >
+                        {copiedItinerary ? (
+                          <>
+                            <Check className="w-4 h-4" />
+                            <span>Tersalin! Silakan Paste di WhatsApp</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-4 h-4" />
+                            <span>Salin Teks Itinerary ke Clipboard</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  );
+                }
 
                 return (
                   <div className="space-y-4">
@@ -3975,26 +3351,15 @@ export default function App() {
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <button
-                        type="button"
-                        disabled={isExportingImage}
-                        onClick={handleDownloadWeeklyImage}
-                        className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-xl transition-colors"
-                      >
-                        <ImageIcon className="w-4 h-4" />
-                        <span>{isExportingImage ? 'Memproses...' : 'Simpan Image'}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={handlePrintWeeklyPDF}
-                        className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-sm transition-colors"
-                      >
-                        <FileText className="w-4 h-4" />
-                        <span>Cetak / PDF</span>
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      disabled={isExportingImage}
+                      onClick={handleDownloadWeeklyImage}
+                      className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-sm transition-colors"
+                    >
+                      <ImageIcon className="w-4 h-4" />
+                      <span>{isExportingImage ? 'Memproses Gambar...' : 'Simpan / Bagikan Gambar (PNG)'}</span>
+                    </button>
 
                     {generatedImageUrl && (
                       <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2">
@@ -4318,6 +3683,680 @@ export default function App() {
                   {confirmDialog.confirmText}
                 </button>
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* ====================================================================
+            BOTTOM NAVIGATION BAR (4 MENU UTAMA)
+        ==================================================================== */}
+        <nav className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md z-30 bg-white/95 backdrop-blur-md border-t border-rose-100 px-2 py-2 shadow-[0_-4px_20px_-6px_rgba(0,0,0,0.08)]">
+          <div className="grid grid-cols-4 gap-1">
+            <button
+              type="button"
+              onClick={() => setActiveTab('plans')}
+              className={`flex flex-col items-center justify-center py-1.5 rounded-2xl transition-colors ${
+                activeTab === 'plans'
+                  ? 'bg-rose-50 text-rose-600 font-bold'
+                  : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <Calendar className="w-4 h-4 mb-0.5" />
+              <span className="text-[10px]">Rencana</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('expenses')}
+              className={`flex flex-col items-center justify-center py-1.5 rounded-2xl transition-colors ${
+                activeTab === 'expenses'
+                  ? 'bg-rose-50 text-rose-600 font-bold'
+                  : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <Wallet className="w-4 h-4 mb-0.5" />
+              <span className="text-[10px]">Riil Main</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('husband')}
+              className={`flex flex-col items-center justify-center py-1.5 rounded-2xl transition-colors ${
+                activeTab === 'husband'
+                  ? 'bg-sky-50 text-sky-600 font-bold'
+                  : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <User className="w-4 h-4 mb-0.5" />
+              <span className="text-[10px]">Harian Suami</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('wishlist')}
+              className={`flex flex-col items-center justify-center py-1.5 rounded-2xl transition-colors ${
+                activeTab === 'wishlist'
+                  ? 'bg-rose-50 text-rose-600 font-bold'
+                  : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              <Heart className="w-4 h-4 mb-0.5" />
+              <span className="text-[10px]">Wishlist</span>
+            </button>
+          </div>
+        </nav>
+
+        {/* ====================================================================
+            MODAL 1: EDIT ANGGARAN BULANAN
+        ==================================================================== */}
+        {isBudgetModalOpen && (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
+            <div className="bg-white w-full max-w-md rounded-3xl p-5 shadow-2xl">
+              <div className="flex items-center justify-between mb-4">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-rose-600 block">
+                    Pengaturan Dana
+                  </span>
+                  <h3 className="text-base font-bold text-slate-900">Anggaran Quality Time</h3>
+                </div>
+                <button
+                  onClick={() => setIsBudgetModalOpen(false)}
+                  className="p-1.5 text-slate-400 hover:text-slate-700 rounded-full"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveBudget} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Batas Anggaran ({AVAILABLE_MONTHS.find((m) => m.value === currentMonth)?.label})
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    required
+                    value={budgetInput}
+                    onChange={(e) => setBudgetInput(formatThousandsInput(e.target.value))}
+                    placeholder="Contoh: 1.500.000"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold focus:outline-none focus:ring-2 focus:ring-rose-500"
+                  />
+                </div>
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsBudgetModalOpen(false)}
+                    className="flex-1 py-2.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    className="flex-1 py-2.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-sm"
+                  >
+                    Simpan Anggaran
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* ====================================================================
+            MODAL 2: TAMBAH / EDIT RENCANA RUTIN
+        ==================================================================== */}
+        {isPlanModalOpen && (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
+            <div className="bg-white w-full max-w-md rounded-3xl p-5 shadow-2xl max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between mb-4">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-rose-600 block">
+                    {editingPlanId ? 'Perbarui Agenda' : 'Agenda Baru'}
+                  </span>
+                  <h3 className="text-base font-bold text-slate-900">
+                    {editingPlanId ? 'Edit Rencana Main' : 'Tambah Rencana Main'}
+                  </h3>
+                </div>
+                <button
+                  onClick={() => {
+                    setIsPlanModalOpen(false);
+                    setEditingPlanId(null);
+                  }}
+                  className="p-1.5 text-slate-400 hover:text-slate-700 rounded-full"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <form onSubmit={handleAddPlan} className="space-y-3.5">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Nama Kegiatan *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={newPlanForm.title}
+                    onChange={(e) => setNewPlanForm({ ...newPlanForm, title: e.target.value })}
+                    placeholder="Contoh: Ngopi Sore & Jalan Santai"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Minggu Ke-
+                    </label>
+                    <select
+                      value={newPlanForm.weekNumber}
+                      onChange={(e) =>
+                        setNewPlanForm({ ...newPlanForm, weekNumber: Number(e.target.value) })
+                      }
+                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
+                    >
+                      {WEEKS.map((w) => (
+                        <option key={w.id} value={w.id}>
+                          {w.label} ({w.rangeHint})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Kategori
+                    </label>
+                    <select
+                      value={newPlanForm.category}
+                      onChange={(e) => setNewPlanForm({ ...newPlanForm, category: e.target.value })}
+                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
+                    >
+                      {CATEGORIES.map((cat) => (
+                        <option key={cat.id} value={cat.id}>
+                          {cat.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Tanggal Rencana
+                    </label>
+                    <input
+                      type="date"
+                      value={newPlanForm.plannedDate}
+                      onChange={(e) =>
+                        setNewPlanForm({ ...newPlanForm, plannedDate: e.target.value })
+                      }
+                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Jam (Opsional)
+                    </label>
+                    <input
+                      type="time"
+                      value={newPlanForm.plannedTime}
+                      onChange={(e) =>
+                        setNewPlanForm({ ...newPlanForm, plannedTime: e.target.value })
+                      }
+                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Estimasi Biaya (Rp)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={newPlanForm.estimatedCost}
+                    onChange={(e) =>
+                      setNewPlanForm({
+                        ...newPlanForm,
+                        estimatedCost: formatThousandsInput(e.target.value),
+                      })
+                    }
+                    placeholder="Contoh: 150.000"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold focus:outline-none focus:ring-2 focus:ring-rose-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Catatan / Lokasi
+                  </label>
+                  <input
+                    type="text"
+                    value={newPlanForm.notes}
+                    onChange={(e) => setNewPlanForm({ ...newPlanForm, notes: e.target.value })}
+                    placeholder="Misal: Reservasi dulu atau bawa kamera"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
+                  />
+                </div>
+
+                <div className="flex gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsPlanModalOpen(false);
+                      setEditingPlanId(null);
+                    }}
+                    className="flex-1 py-2.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    className="flex-1 py-2.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-sm"
+                  >
+                    {editingPlanId ? 'Simpan Perubahan' : 'Simpan Rencana'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* ====================================================================
+            MODAL 3: CATAT / EDIT PENGELUARAN RIIL
+        ==================================================================== */}
+        {realizeModal.isOpen && (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
+            <div className="bg-white w-full max-w-md rounded-3xl p-5 shadow-2xl max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between mb-4">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 block">
+                    {realizeModal.editingExpenseId
+                      ? 'Perbarui Transaksi'
+                      : realizeModal.isSpontaneous
+                      ? 'Main Dadakan / Spontan'
+                      : 'Realisasi Rencana'}
+                  </span>
+                  <h3 className="text-base font-bold text-slate-900">
+                    {realizeModal.editingExpenseId
+                      ? 'Edit Pengeluaran Riil'
+                      : 'Catat Pengeluaran Riil'}
+                  </h3>
+                </div>
+                <button
+                  onClick={() =>
+                    setRealizeModal((prev) => ({
+                      ...prev,
+                      isOpen: false,
+                      editingExpenseId: null,
+                    }))
+                  }
+                  className="p-1.5 text-slate-400 hover:text-slate-700 rounded-full"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveExpense} className="space-y-3.5">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Nama Kegiatan *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={realizeModal.title}
+                    onChange={(e) => setRealizeModal({ ...realizeModal, title: e.target.value })}
+                    placeholder="Contoh: Makan Malam & Nonton"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Biaya Riil (Rp) *
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      required
+                      value={realizeModal.actualCost}
+                      onChange={(e) =>
+                        setRealizeModal({
+                          ...realizeModal,
+                          actualCost: formatThousandsInput(e.target.value),
+                        })
+                      }
+                      placeholder="Contoh: 175.000"
+                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Tanggal Main *
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={realizeModal.actualDate}
+                      onChange={(e) =>
+                        setRealizeModal({ ...realizeModal, actualDate: e.target.value })
+                      }
+                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Kategori
+                    </label>
+                    <select
+                      value={realizeModal.category}
+                      onChange={(e) =>
+                        setRealizeModal({ ...realizeModal, category: e.target.value })
+                      }
+                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    >
+                      {CATEGORIES.map((cat) => (
+                        <option key={cat.id} value={cat.id}>
+                          {cat.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Sumber Dana
+                    </label>
+                    <select
+                      value={realizeModal.paidBy}
+                      onChange={(e) =>
+                        setRealizeModal({ ...realizeModal, paidBy: e.target.value })
+                      }
+                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    >
+                      <option value="Rekening Bersama">Rekening Bersama</option>
+                      <option value="Suami">Suami</option>
+                      <option value="Istri">Istri</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Catatan (Opsional)
+                  </label>
+                  <input
+                    type="text"
+                    value={realizeModal.notes}
+                    onChange={(e) => setRealizeModal({ ...realizeModal, notes: e.target.value })}
+                    placeholder="Misal: Dapat diskon kartu / promo"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  />
+                </div>
+
+                <div className="flex gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRealizeModal((prev) => ({
+                        ...prev,
+                        isOpen: false,
+                        editingExpenseId: null,
+                      }))
+                    }
+                    className="flex-1 py-2.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    className="flex-1 py-2.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-sm"
+                  >
+                    {realizeModal.editingExpenseId ? 'Simpan Perubahan' : 'Simpan Pengeluaran'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* ====================================================================
+            MODAL 4: TAMBAH WISHLIST BARU
+        ==================================================================== */}
+        {isWishlistModalOpen && (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
+            <div className="bg-white w-full max-w-md rounded-3xl p-5 shadow-2xl max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between mb-4">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-rose-600 block">
+                    Bucket List Berdua
+                  </span>
+                  <h3 className="text-base font-bold text-slate-900">Tambah Ide Wishlist</h3>
+                </div>
+                <button
+                  onClick={() => setIsWishlistModalOpen(false)}
+                  className="p-1.5 text-slate-400 hover:text-slate-700 rounded-full"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <form onSubmit={handleAddWishlist} className="space-y-3.5">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Nama Tempat / Aktivitas Impian *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={newWishlistForm.title}
+                    onChange={(e) =>
+                      setNewWishlistForm({ ...newWishlistForm, title: e.target.value })
+                    }
+                    placeholder="Contoh: Glamping Puncak atau Kafe Senja"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Kategori
+                    </label>
+                    <select
+                      value={newWishlistForm.category}
+                      onChange={(e) =>
+                        setNewWishlistForm({ ...newWishlistForm, category: e.target.value })
+                      }
+                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
+                    >
+                      {CATEGORIES.map((cat) => (
+                        <option key={cat.id} value={cat.id}>
+                          {cat.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Prioritas
+                    </label>
+                    <select
+                      value={newWishlistForm.priority}
+                      onChange={(e) =>
+                        setNewWishlistForm({ ...newWishlistForm, priority: e.target.value })
+                      }
+                      className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
+                    >
+                      {PRIORITIES.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Perkiraan Biaya (Rp)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={newWishlistForm.estimatedCost}
+                    onChange={(e) =>
+                      setNewWishlistForm({
+                        ...newWishlistForm,
+                        estimatedCost: formatThousandsInput(e.target.value),
+                      })
+                    }
+                    placeholder="Contoh: 350.000"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold focus:outline-none focus:ring-2 focus:ring-rose-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Link Referensi (Google Maps / IG / TikTok)
+                  </label>
+                  <input
+                    type="url"
+                    value={newWishlistForm.referenceLink}
+                    onChange={(e) =>
+                      setNewWishlistForm({ ...newWishlistForm, referenceLink: e.target.value })
+                    }
+                    placeholder="https://..."
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Catatan Tambahan
+                  </label>
+                  <input
+                    type="text"
+                    value={newWishlistForm.notes}
+                    onChange={(e) =>
+                      setNewWishlistForm({ ...newWishlistForm, notes: e.target.value })
+                    }
+                    placeholder="Misal: Cocok pas tanggal merah"
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
+                  />
+                </div>
+
+                <div className="flex gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsWishlistModalOpen(false)}
+                    className="flex-1 py-2.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    className="flex-1 py-2.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-sm"
+                  >
+                    Simpan Ide
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* ====================================================================
+            MODAL 5: PROMOSI WISHLIST -> JADWALKAN KE MINGGU TERTENTU
+        ==================================================================== */}
+        {promoteModal.isOpen && promoteModal.wish && (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
+            <div className="bg-white w-full max-w-md rounded-3xl p-5 shadow-2xl">
+              <div className="flex items-center justify-between mb-4">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-rose-600 block">
+                    Wujudkan Wishlist
+                  </span>
+                  <h3 className="text-base font-bold text-slate-900">Jadwalkan ke Rencana</h3>
+                </div>
+                <button
+                  onClick={() => setPromoteModal({ isOpen: false, wish: null, weekNumber: 1 })}
+                  className="p-1.5 text-slate-400 hover:text-slate-700 rounded-full"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <form onSubmit={handleConfirmPromoteWishlist} className="space-y-4">
+                <div className="bg-rose-50/70 border border-rose-100 rounded-2xl p-3">
+                  <div className="text-xs font-bold text-slate-900">{promoteModal.wish.title}</div>
+                  <div className="text-[11px] text-rose-600 font-semibold mt-0.5">
+                    Perkiraan Biaya: {formatRupiah(promoteModal.wish.estimatedCost)}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Masukkan ke Minggu Ke- ({AVAILABLE_MONTHS.find((m) => m.value === currentMonth)?.label})
+                  </label>
+                  <select
+                    value={promoteModal.weekNumber}
+                    onChange={(e) =>
+                      setPromoteModal({ ...promoteModal, weekNumber: Number(e.target.value) })
+                    }
+                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-rose-500"
+                  >
+                    {WEEKS.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {w.label} ({w.rangeHint})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPromoteModal({ isOpen: false, wish: null, weekNumber: 1 })}
+                    className="flex-1 py-2.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    className="flex-1 py-2.5 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-xl shadow-sm"
+                  >
+                    Masukkan Rencana
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* ====================================================================
+            TOAST NOTIFICATION
+        ==================================================================== */}
+        {toast && (
+          <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 max-w-xs w-full px-4 pointer-events-none">
+            <div
+              className={`px-4 py-2.5 rounded-2xl shadow-lg text-xs font-semibold text-center text-white ${
+                toast.type === 'warning' ? 'bg-amber-600' : 'bg-slate-900'
+              }`}
+            >
+              {toast.message}
             </div>
           </div>
         )}
